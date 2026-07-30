@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { callApi } from '../api/client'
-import { decryptAccounts } from '../utils/crypto'
+import { fetchAccounts, getAccountCookie, type StoredAccount } from '../api/accounts'
 
 interface Song {
   id: number
@@ -17,19 +17,7 @@ interface Artist {
   picUrl?: string
 }
 
-interface Account {
-  id: string
-  name: string
-  phone?: string
-  email?: string
-  cookie: string
-  avatar?: string
-  nickname?: string
-  loginTime: number
-  vipType: number
-  status: 'unknown' | 'valid' | 'expired' | 'checking'
-  uid?: number
-}
+type Account = StoredAccount
 
 interface TaskResult {
   accountId: string
@@ -46,7 +34,7 @@ interface TaskDef {
   name: string
   description: string
   icon: string
-  category: 'basic' | 'musician' | 'vip' | 'yunbei' | 'scrobble'
+  category: 'basic' | 'musician' | 'vip' | 'yunbei' | 'scrobble' | 'ugc'
   enabled: boolean
   risk: 'low' | 'medium' | 'high'
   songIds?: number[]
@@ -74,8 +62,6 @@ interface ThreadLog {
   timestamp: number
 }
 
-const STORAGE_KEY = 'netease_accounts'
-
 const DEFAULT_TASKS: TaskDef[] = [
   { id: 'daily_signin', name: '每日签到', description: '每日签到获取经验值', icon: '📅', category: 'basic', enabled: true, risk: 'low' },
   { id: 'musician_sign', name: '音乐人签到', description: '音乐人专属每日签到', icon: '🎸', category: 'musician', enabled: true, risk: 'low' },
@@ -92,14 +78,22 @@ const DEFAULT_TASKS: TaskDef[] = [
   { id: 'yunbei_tasks', name: '云贝任务', description: '完成云贝推歌等任务', icon: '📋', category: 'yunbei', enabled: true, risk: 'medium' },
   { id: 'yunbei_rcmd_song', name: '云贝推歌', description: '推荐歌曲获取云贝', icon: '🎵', category: 'yunbei', enabled: true, risk: 'medium' },
   { id: 'scrobble', name: '听歌打卡', description: '模拟听歌并打卡记录', icon: '🎧', category: 'scrobble', enabled: true, risk: 'medium', songIds: [], playTime: 180 },
+  { id: 'ugc_user_get', name: '云小编-用户详情', description: '获取云小编用户详情', icon: '👤', category: 'ugc', enabled: false, risk: 'low' },
+  { id: 'ugc_user_sign', name: '云小编-每日签到', description: '云小编每日签到', icon: '📅', category: 'ugc', enabled: true, risk: 'low' },
+  { id: 'ugc_user_vip', name: '云小编-会员任务状态', description: '查询云小编会员任务状态', icon: '👑', category: 'ugc', enabled: false, risk: 'low' },
+  { id: 'ugc_activity_get', name: '云小编-活动信息', description: '获取云小编活动信息', icon: '🎯', category: 'ugc', enabled: false, risk: 'low' },
+  { id: 'ugc_activity_collect', name: '云小编-领取积分', description: '领取云小编任务积分', icon: '🎁', category: 'ugc', enabled: true, risk: 'medium' },
+  { id: 'ugc_collect_vip', name: '云小编-一日会员', description: '领取云小编一日会员', icon: '💎', category: 'ugc', enabled: true, risk: 'medium' },
+  { id: 'ugc_lottery_remain', name: '云小编-抽奖次数', description: '查询剩余抽奖次数', icon: '🎰', category: 'ugc', enabled: false, risk: 'low' },
+  { id: 'ugc_lottery_do', name: '云小编-每日抽奖', description: '执行每日抽奖', icon: '🎲', category: 'ugc', enabled: true, risk: 'medium' },
 ]
 
 const CATEGORY_NAMES: Record<string, string> = {
-  basic: '基础任务', musician: '音乐人任务', vip: 'VIP任务', yunbei: '云贝任务', scrobble: '听歌打卡',
+  basic: '基础任务', musician: '音乐人任务', vip: 'VIP任务', yunbei: '云贝任务', scrobble: '听歌打卡', ugc: '云小编任务',
 }
 
 const CATEGORY_COLORS: Record<string, string> = {
-  basic: '#52c41a', musician: '#722ed1', vip: '#eb2f96', yunbei: '#fa8c16', scrobble: '#13c2c2',
+  basic: '#52c41a', musician: '#722ed1', vip: '#eb2f96', yunbei: '#fa8c16', scrobble: '#13c2c2', ugc: '#2f54eb',
 }
 
 const SecurityUtils = {
@@ -151,6 +145,21 @@ const SecurityUtils = {
   varyPlayTime: (baseTime: number): number => {
     const variation = baseTime * 0.2
     return Math.floor(baseTime + (Math.random() * 2 - 1) * variation)
+  },
+  sessionHealthCheck: async (cookie: string): Promise<boolean> => {
+    try {
+      const res = await callApi('/login/status', { cookie })
+      return res.data?.data?.code === 200 && res.data?.data?.profile
+    } catch { return false }
+  },
+  consecutiveFailureCooldown: (failureCount: number): number => {
+    if (failureCount <= 0) return 0
+    if (failureCount <= 2) return 5000 + Math.random() * 5000
+    if (failureCount <= 5) return 30000 + Math.random() * 30000
+    return 120000 + Math.random() * 60000
+  },
+  accountRotation: <T,>(items: T[], failCounts: Map<number, number>, maxFailures: number = 5): T[] => {
+    return items.filter((_, i) => (failCounts.get(i) || 0) < maxFailures)
   },
 }
 
@@ -212,21 +221,24 @@ export default function PlaygroundPage() {
   const [isMuted, setIsMuted] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
-
+  const [playerAccountId, setPlayerAccountId] = useState<string>('')
   const audioRef = useRef<HTMLAudioElement>(null)
   const timerRef = useRef<number | null>(null)
   const progressRef = useRef<HTMLDivElement>(null)
+  const playedCountRef = useRef(0)
+  const queueRef = useRef<Song[]>([])
+  const playModeRef = useRef<PlayMode>('random')
+  const songCountRef = useRef(10)
+  const isPlayingRef = useRef(false)
+  const scrobblePlayingRef = useRef(false)
 
   // === Sign-in State ===
   const [accounts, setAccounts] = useState<Account[]>([])
   useEffect(() => {
     (async () => {
       try {
-        const saved = localStorage.getItem(STORAGE_KEY)
-        if (saved) {
-          const parsed = JSON.parse(saved)
-          setAccounts(await decryptAccounts(parsed))
-        }
+        const accs = await fetchAccounts()
+        setAccounts(accs.map(a => ({ ...a, cookie: '' })))
       } catch { /* ignore */ }
     })()
   }, [])
@@ -243,6 +255,10 @@ export default function PlaygroundPage() {
   const [scrobbleSearching, setScrobbleSearching] = useState(false)
   const [scrobblePlayTime, setScrobblePlayTime] = useState(180)
   const [scrobbleFullPlay, setScrobbleFullPlay] = useState(false)
+  const [scrobbleArtistSearch, setScrobbleArtistSearch] = useState('')
+  const [scrobbleArtistResults, setScrobbleArtistResults] = useState<any[]>([])
+  const [scrobbleArtistSearching, setScrobbleArtistSearching] = useState(false)
+  const [scrobbleArtistLoadingSongs, setScrobbleArtistLoadingSongs] = useState(false)
   const [showScrobblePanel, setShowScrobblePanel] = useState(false)
   const stopRef = useRef(false)
   const consecutiveErrors = useRef(0)
@@ -251,27 +267,27 @@ export default function PlaygroundPage() {
   const [resultFilter, setResultFilter] = useState<'all' | 'success' | 'error' | 'skip'>('all')
 
   // === Multi-play State ===
-  const [multiSelectedAccounts, setMultiSelectedAccounts] = useState<string[]>([])
   const [multiSongs, setMultiSongs] = useState<Song[]>([])
-  const [multiSearchKeyword, setMultiSearchKeyword] = useState('')
   const [multiSearchResults, setMultiSearchResults] = useState<Song[]>([])
-  const [multiSearching, setMultiSearching] = useState(false)
-  const [threads, setThreads] = useState<ThreadTask[]>([])
-  const [isMultiRunning, setIsMultiRunning] = useState(false)
-  const [threadsPerAccount, setThreadsPerAccount] = useState(1)
   const [multiDelayMs, setMultiDelayMs] = useState(2000)
-  const [totalPlayed, setTotalPlayed] = useState(0)
-  const [totalErrors, setTotalErrors] = useState(0)
-  const [multiSearchType, setMultiSearchType] = useState<'song' | 'artist'>('song')
-  const [multiArtistKeyword, setMultiArtistKeyword] = useState('')
-  const [multiArtistResults, setMultiArtistResults] = useState<Artist[]>([])
-  const [multiSelectedArtist, setMultiSelectedArtist] = useState<Artist | null>(null)
-  const [multiArtistSongs, setMultiArtistSongs] = useState<Song[]>([])
-  const [multiRandomCount, setMultiRandomCount] = useState(10)
-  const [multiShuffleArtist, setMultiShuffleArtist] = useState(true)
-  const multiStopRef = useRef(false)
+  const [multiFullPlay, setMultiFullPlay] = useState(false)
   const [multiStartTime, setMultiStartTime] = useState<number | null>(null)
   const [multiElapsed, setMultiElapsed] = useState(0)
+  const [threadsPerAccount, setThreadsPerAccount] = useState(1)
+  const [isMultiRunning, setIsMultiRunning] = useState(false)
+  const [threads, setThreads] = useState<ThreadTask[]>([])
+  const [totalPlayed, setTotalPlayed] = useState(0)
+  const [totalErrors, setTotalErrors] = useState(0)
+  const multiStopRef = useRef(false)
+  const [multiSearchKeyword, setMultiSearchKeyword] = useState('')
+  const [multiSearching, setMultiSearching] = useState(false)
+  const [multiArtistKeyword, setMultiArtistKeyword] = useState('')
+  const [multiArtistResults, setMultiArtistResults] = useState<any[]>([])
+  const [multiSelectedArtist, setMultiSelectedArtist] = useState<any | null>(null)
+  const [multiArtistSongs, setMultiArtistSongs] = useState<Song[]>([])
+  const [multiShuffleArtist, setMultiShuffleArtist] = useState(false)
+  const [multiRandomCount, setMultiRandomCount] = useState(10)
+  const [multiSearchType, setMultiSearchType] = useState<'song' | 'artist'>('song')
 
   // === Player Logic ===
   useEffect(() => {
@@ -295,26 +311,33 @@ export default function PlaygroundPage() {
     }
   }, [elapsed, playMode, minutes])
 
+  useEffect(() => { playModeRef.current = playMode }, [playMode])
+  useEffect(() => { songCountRef.current = getEffectiveSongCount() }, [songCount, customCount])
+
   const stopPlayback = useCallback(() => {
     setIsPlaying(false)
     if (audioRef.current) { audioRef.current.pause(); audioRef.current.src = '' }
   }, [])
 
   const handleSongEnd = useCallback(() => {
-    const currentIdx = queue.findIndex(s => s.id === currentSong?.id)
-    const nextIdx = currentIdx + 1
-    const newPlayedCount = playedCount + 1
-    setPlayedCount(newPlayedCount)
+    if (scrobblePlayingRef.current) return
+    const q = queueRef.current
+    const idx = q.findIndex(s => s.id === currentSong?.id)
+    const nextIdx = idx + 1
+    const newPlayed = playedCountRef.current + 1
+    playedCountRef.current = newPlayed
+    setPlayedCount(newPlayed)
     setCurrentTime(0)
     setDuration(0)
-    if ((playMode === 'count' || playMode === 'both' || playMode === 'random') && newPlayedCount >= Math.min(songCount, queue.length)) {
+    const limit = playModeRef.current === 'minutes' ? Infinity : playModeRef.current === 'both' ? Math.min(playModeRef.current === 'both' ? songCountRef.current : 999, q.length) : Math.min(songCountRef.current, q.length)
+    if ((playModeRef.current === 'count' || playModeRef.current === 'both' || playModeRef.current === 'random') && newPlayed >= limit) {
       stopPlayback(); return
     }
-    if (nextIdx < queue.length) {
-      setCurrentSong(queue[nextIdx])
-      setTimeout(() => { if (audioRef.current) { audioRef.current.src = queue[nextIdx].url!; audioRef.current.play() } }, 300)
+    if (nextIdx < q.length) {
+      setCurrentSong(q[nextIdx])
+      setTimeout(() => { if (audioRef.current) { audioRef.current.src = q[nextIdx].url!; audioRef.current.play() } }, 300)
     } else { stopPlayback() }
-  }, [queue, currentSong, playedCount, playMode, songCount, stopPlayback])
+  }, [currentSong, stopPlayback])
 
   const getEffectiveSongCount = () => {
     const custom = parseInt(customCount)
@@ -335,52 +358,61 @@ export default function PlaygroundPage() {
 
   const playFullSong = async (songId: number, stopped: boolean): Promise<number> => {
     if (!audioRef.current) return 0
+    scrobblePlayingRef.current = true
     try {
       const url = await getSongUrl(songId)
-      if (!url) return 0
+      if (!url) { scrobblePlayingRef.current = false; return 0 }
       const audio = audioRef.current
       return new Promise<number>((resolve) => {
         const startTime = Date.now()
-        const onEnded = () => {
+        const cleanup = () => {
+          scrobblePlayingRef.current = false
           audio.removeEventListener('ended', onEnded)
           audio.removeEventListener('error', onError)
+        }
+        const onEnded = () => {
+          cleanup()
           const elapsed = Math.floor((Date.now() - startTime) / 1000)
           resolve(elapsed)
         }
         const onError = () => {
-          audio.removeEventListener('ended', onEnded)
-          audio.removeEventListener('error', onError)
+          cleanup()
           resolve(0)
         }
         audio.addEventListener('ended', onEnded)
         audio.addEventListener('error', onError)
         audio.src = url
-        audio.play().catch(() => resolve(0))
+        audio.play().catch(() => { cleanup(); resolve(0) })
         const checkStop = setInterval(() => {
           if (stopped) {
-            clearInterval(checkStop)
-            audio.removeEventListener('ended', onEnded)
-            audio.removeEventListener('error', onError)
+            clearInterval(checkStop); clearTimeout(timeout)
+            cleanup()
             const elapsed = Math.floor((Date.now() - startTime) / 1000)
             resolve(elapsed)
           }
         }, 500)
         const timeout = setTimeout(() => {
           clearInterval(checkStop)
-          audio.removeEventListener('ended', onEnded)
-          audio.removeEventListener('error', onError)
+          cleanup()
           const elapsed = Math.floor((Date.now() - startTime) / 1000)
           resolve(elapsed)
         }, 600000)
-        audio.addEventListener('ended', () => { clearTimeout(timeout); clearInterval(checkStop) }, { once: true })
       })
-    } catch { return 0 }
+    } catch { scrobblePlayingRef.current = false; return 0 }
   }
 
   const getSongUrl = async (songId: number): Promise<string> => {
-    const res = await callApi('/song/url/v1', { id: songId, level: 'exhigh' })
+    let cookie = ''
+    if (playerAccountId) {
+      try { cookie = await getAccountCookie(playerAccountId) } catch { /* */ }
+    }
+    const params: Record<string, any> = { id: songId, level: 'exhigh' }
+    if (cookie) params.cookie = cookie
+    const res = await callApi('/song/url/v1', params)
     if (res.data?.data?.[0]?.url) return res.data.data[0].url
-    const res2 = await callApi('/song/url', { id: songId, br: 320000 })
+    const params2: Record<string, any> = { id: songId, br: 320000 }
+    if (cookie) params2.cookie = cookie
+    const res2 = await callApi('/song/url', params2)
     return res2.data?.data?.[0]?.url || ''
   }
 
@@ -437,8 +469,10 @@ export default function PlaygroundPage() {
     }
     if (songsWithUrls.length === 0) { setLoading(false); alert('无法获取歌曲播放链接'); return }
     setQueue(songsWithUrls)
+    queueRef.current = songsWithUrls
     setCurrentSong(songsWithUrls[0])
     setPlayedCount(0)
+    playedCountRef.current = 0
     setElapsed(0)
     setLoading(false)
     setTimeout(() => {
@@ -545,6 +579,48 @@ export default function PlaygroundPage() {
     setScrobbleSongs(prev => prev.filter(s => s.id !== id))
   }
 
+  const searchScrobbleArtist = async () => {
+    if (!scrobbleArtistSearch.trim()) return
+    setScrobbleArtistSearching(true)
+    setScrobbleArtistResults([])
+    try {
+      const res = await callApi('/search', { keywords: scrobbleArtistSearch, type: 100, limit: 10 })
+      if (res.data?.result?.artists) {
+        setScrobbleArtistResults(res.data.result.artists)
+      }
+    } finally { setScrobbleArtistSearching(false) }
+  }
+
+  const loadSongsByArtist = async (artistId: number) => {
+    setScrobbleArtistLoadingSongs(true)
+    try {
+      const allSongs: Song[] = []
+      let offset = 0
+      const limit = 50
+      for (let page = 0; page < 5; page++) {
+        const res = await callApi('/artist/songs', { id: artistId, offset, limit })
+        if (res.data?.songs) {
+          const songs = res.data.songs.map((s: any) => ({
+            id: s.id, name: s.name, artists: (s.artists || s.ar || []).map((a: any) => ({ id: a.id, name: a.name })),
+            duration: s.duration || s.dt || 240000, album: { id: 0, name: '' },
+          }))
+          allSongs.push(...songs)
+          if (songs.length < limit) break
+          offset += limit
+        } else break
+        await sleep(500)
+      }
+      setScrobbleSongs(prev => {
+        const ids = new Set(prev.map(s => s.id))
+        return [...prev, ...allSongs.filter(s => !ids.has(s.id))]
+      })
+      setScrobbleArtistResults([])
+      setScrobbleArtistSearch('')
+      showToast(`已加载歌手 ${allSongs.length} 首歌曲`, 'success')
+    } catch { showToast('加载歌手歌曲失败', 'error') }
+    finally { setScrobbleArtistLoadingSongs(false) }
+  }
+
   const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
   const secureCallApi = async (path: string, params: Record<string, any>, cookie: string, attempt: number = 0): Promise<any> => {
@@ -560,6 +636,14 @@ export default function PlaygroundPage() {
       }
       consecutiveErrors.current++
       throw error
+    }
+  }
+
+  const getCookieForAccount = async (accountId: string): Promise<string> => {
+    try {
+      return await getAccountCookie(accountId)
+    } catch {
+      return ''
     }
   }
 
@@ -681,7 +765,11 @@ export default function PlaygroundPage() {
           }
           throw new Error(res.data?.msg || '获取云贝任务失败')
         case 'yunbei_rcmd_song':
-          res = await secureCallApi('/yunbei/rcmd/song', {}, account.cookie)
+          const rcmdSongId = taskDef.songIds && taskDef.songIds.length > 0
+            ? taskDef.songIds[Math.floor(Math.random() * taskDef.songIds.length)]
+            : (scrobbleSongs.length > 0 ? scrobbleSongs[Math.floor(Math.random() * scrobbleSongs.length)].id : 0)
+          if (!rcmdSongId) return { ...base, status: 'skip', message: '请先选择推歌歌曲' }
+          res = await secureCallApi('/yunbei/rcmd/song', { id: rcmdSongId, reason: '好歌献给你', yunbeiNum: 10 }, account.cookie)
           if (res.data?.code === 200 && res.data?.data?.songId) {
             await secureCallApi('/yunbei/task/finish', { userTaskId: res.data.data.userTaskId }, account.cookie)
             return { ...base, status: 'success', message: `推歌成功: ${res.data.data.songName || res.data.data.songId}` }
@@ -724,6 +812,39 @@ export default function PlaygroundPage() {
           }
           if (scrobbled > 0) return { ...base, status: 'success', message: `打卡 ${scrobbled}/${songIds.length} 首${scrobbleFullPlay ? '（完整播放）' : ''}` }
           throw new Error('所有歌曲打卡失败')
+        case 'ugc_user_get':
+          res = await secureCallApi('/rep/ugc/user/get', {}, account.cookie)
+          if (res.data?.code === 200) return { ...base, status: 'success', message: `云小编用户: ${JSON.stringify(res.data.data).slice(0, 80)}` }
+          throw new Error(res.data?.msg || '失败')
+        case 'ugc_user_sign':
+          res = await secureCallApi('/rep/ugc/user/sign', {}, account.cookie)
+          if (res.data?.code === 200) return { ...base, status: 'success', message: '签到成功' }
+          if (res.data?.code === -2) return { ...base, status: 'skip', message: '今日已签到' }
+          throw new Error(res.data?.msg || '签到失败')
+        case 'ugc_user_vip':
+          res = await secureCallApi('/rep/ugc/user/vip', {}, account.cookie)
+          if (res.data?.code === 200) return { ...base, status: 'success', message: `会员任务: ${JSON.stringify(res.data.data).slice(0, 80)}` }
+          throw new Error(res.data?.msg || '失败')
+        case 'ugc_activity_get':
+          res = await secureCallApi('/rep/ugc/activity/get', {}, account.cookie)
+          if (res.data?.code === 200) return { ...base, status: 'success', message: `活动: ${JSON.stringify(res.data.data).slice(0, 80)}` }
+          throw new Error(res.data?.msg || '失败')
+        case 'ugc_activity_collect':
+          res = await secureCallApi('/rep/ugc/activity/collect', {}, account.cookie)
+          if (res.data?.code === 200) return { ...base, status: 'success', message: `领取积分: ${res.data.data?.point || '成功'}` }
+          throw new Error(res.data?.msg || '领取失败')
+        case 'ugc_collect_vip':
+          res = await secureCallApi('/rep/ugc/user/collect-vip', {}, account.cookie)
+          if (res.data?.code === 200) return { ...base, status: 'success', message: '领取一日会员成功' }
+          throw new Error(res.data?.msg || '领取失败')
+        case 'ugc_lottery_remain':
+          res = await secureCallApi('/middle/play/lottery/remain/chance', {}, account.cookie)
+          return { ...base, status: 'success', message: `剩余: ${res.data?.data?.remainChance || 0} 次` }
+        case 'ugc_lottery_do':
+          res = await secureCallApi('/middle/play/do/lottery', {}, account.cookie)
+          if (res.data?.code === 200) return { ...base, status: 'success', message: '抽奖成功' }
+          if (res.data?.code === -2) return { ...base, status: 'skip', message: '今日已抽奖' }
+          throw new Error(res.data?.msg || '抽奖失败')
         default:
           throw new Error('未知任务')
       }
@@ -745,6 +866,8 @@ export default function PlaygroundPage() {
     const total = enabledTasks.length * selectedAccs.length
     let current = 0
     const allResults: TaskResult[] = []
+    const accountFailures = new Map<string, number>()
+    const accountCooldowns = new Map<string, number>()
     const queue: { task: TaskDef; account: Account }[] = []
     for (const task of enabledTasks) {
       for (const account of selectedAccs) {
@@ -754,7 +877,19 @@ export default function PlaygroundPage() {
     const shuffledQueue = SecurityUtils.shuffleArray(queue)
     while (shuffledQueue.length > 0 && !stopRef.current) {
       const item = shuffledQueue.shift()!
+      const accKey = getAccountKey(item.account)
+      const failCount = accountFailures.get(accKey) || 0
+      const cooldownUntil = accountCooldowns.get(accKey) || 0
+      if (cooldownUntil > Date.now()) {
+        allResults.push({ accountName: item.account.nickname || item.account.name, accountId: item.account.id, taskName: item.task.name, status: 'skip', message: '账号冷却中' })
+        setResults([...allResults])
+        continue
+      }
       if (safeMode) {
+        if (failCount > 0) {
+          const cooldown = SecurityUtils.consecutiveFailureCooldown(failCount)
+          await sleep(cooldown)
+        }
         await SecurityUtils.humanDelay(500, 2000)
         await SecurityUtils.randomPause(current)
         await SecurityUtils.riskCooldown(item.task.risk)
@@ -765,7 +900,23 @@ export default function PlaygroundPage() {
       }
       current++
       setProgress({ current, total })
-      const result = await executeTask(item.account, { ...item.task, songIds: item.task.id === 'scrobble' ? scrobbleSongs.map(s => s.id) : item.task.songIds, playTime: item.task.id === 'scrobble' ? scrobblePlayTime : item.task.playTime })
+      const cookie = await getCookieForAccount(item.account.id)
+      if (safeMode && cookie) {
+        if (current % 3 === 0 && !(await SecurityUtils.sessionHealthCheck(cookie))) {
+          allResults.push({ accountName: item.account.nickname || item.account.name, accountId: item.account.id, taskName: item.task.name, status: 'skip', message: '会话失效，跳过' })
+          setResults([...allResults])
+          continue
+        }
+      }
+      const result = await executeTask({ ...item.account, cookie }, { ...item.task, songIds: item.task.id === 'scrobble' ? scrobbleSongs.map(s => s.id) : item.task.songIds, playTime: item.task.id === 'scrobble' ? scrobblePlayTime : item.task.playTime })
+      if (result.status === 'error') {
+        accountFailures.set(accKey, failCount + 1)
+        if (failCount + 1 >= 5) {
+          accountCooldowns.set(accKey, Date.now() + 120000 + Math.random() * 60000)
+        }
+      } else if (result.status === 'success') {
+        accountFailures.set(accKey, 0)
+      }
       allResults.push(result)
       setResults([...allResults])
       if (!stopRef.current && shuffledQueue.length > 0) {
@@ -821,7 +972,7 @@ export default function PlaygroundPage() {
   const estimatedRemaining = running && progress.current > 0 ? Math.ceil((liveElapsed / progress.current) * (progress.total - progress.current)) : 0
 
   // === Multi-play Logic ===
-  const getAccountKey = (acc: Account) => acc.phone || acc.email || ''
+  const getAccountKey = (acc: Account) => acc.id
 
   const multiSearchSongs = async () => {
     if (!multiSearchKeyword.trim()) return
@@ -894,14 +1045,19 @@ export default function PlaygroundPage() {
   }
 
   const startMultiPlay = useCallback(async () => {
-    if (multiSelectedAccounts.length === 0 || multiSongs.length === 0) return
+    if (selectedAccounts.length === 0 || multiSongs.length === 0) return
     multiStopRef.current = false
     setIsMultiRunning(true)
     setTotalPlayed(0)
     setTotalErrors(0)
     setMultiStartTime(Date.now())
     setMultiElapsed(0)
-    const selectedAccs = accounts.filter(acc => multiSelectedAccounts.includes(getAccountKey(acc)))
+    const selectedAccsRaw = accounts.filter(acc => selectedAccounts.includes(getAccountKey(acc)))
+    const selectedAccs: Account[] = []
+    for (const acc of selectedAccsRaw) {
+      const cookie = await getCookieForAccount(acc.id)
+      selectedAccs.push({ ...acc, cookie })
+    }
     const actualThreads = Math.min(threadsPerAccount, 5)
     const threadTasks: ThreadTask[] = []
     const shuffledSongs = SecurityUtils.shuffleArray(multiSongs)
@@ -919,13 +1075,27 @@ export default function PlaygroundPage() {
     const runThread = async (task: ThreadTask, acc: Account, threadIdx: number) => {
       const staggerDelay = threadIdx * (1000 + Math.random() * 3000)
       await sleep(staggerDelay)
+      const threadAudio = multiFullPlay ? document.createElement('audio') : null
       for (let i = 0; i < task.songs.length; i++) {
         if (multiStopRef.current) { task.status = 'paused'; break }
         task.currentIndex = i
         const song = task.songs[i]
-        const log: ThreadLog = { accountId: task.accountId, index: i, song, status: 'playing', message: '打卡中', timestamp: Date.now() }
+        const log: ThreadLog = { accountId: task.accountId, index: i, song, status: 'playing', message: '播放中', timestamp: Date.now() }
         task.logs.unshift(log)
+        setThreads(prev => [...prev])
         try {
+          if (multiFullPlay && threadAudio) {
+            const url = await getSongUrl(song.id)
+            if (!url) { log.status = 'error'; log.message = '无播放链接'; errors++; setTotalErrors(errors); continue }
+            threadAudio.src = url
+            await threadAudio.play()
+            await new Promise<void>((resolve) => {
+              const onEnd = () => { threadAudio.removeEventListener('ended', onEnd); resolve() }
+              threadAudio.addEventListener('ended', onEnd)
+              threadAudio.addEventListener('error', onEnd)
+              setTimeout(onEnd, 600000)
+            })
+          }
           const variedTime = SecurityUtils.varyPlayTime(Math.floor((song.duration || 240000) / 1000))
           const res = await callApi('/scrobble/v1', { id: song.id, sourceid: song.id, time: variedTime, cookie: acc.cookie })
           if (res.data?.code === 200) { log.status = 'done'; log.message = '成功'; played++; task.totalPlayed++; setTotalPlayed(played) }
@@ -941,6 +1111,7 @@ export default function PlaygroundPage() {
           }
         }
       }
+      if (threadAudio) { threadAudio.pause(); threadAudio.src = '' }
       if (!multiStopRef.current) task.status = 'done'
       setThreads(prev => [...prev])
     }
@@ -955,7 +1126,7 @@ export default function PlaygroundPage() {
       const finalPlayed = threadTasks.reduce((s, t) => s + t.totalPlayed, 0)
       showToast(`多线程完成: ${finalPlayed}首打卡成功, 耗时${formatTime(elapsed)}`, finalPlayed > 0 ? 'success' : 'error')
     }
-  }, [multiSelectedAccounts, multiSongs, accounts, threadsPerAccount, multiDelayMs, multiStartTime])
+  }, [selectedAccounts, multiSongs, accounts, threadsPerAccount, multiDelayMs, multiStartTime, multiFullPlay])
 
   const stopMulti = () => { multiStopRef.current = true; setIsMultiRunning(false); setMultiElapsed(multiStartTime ? Math.floor((Date.now() - multiStartTime) / 1000) : 0) }
 
@@ -1021,6 +1192,34 @@ export default function PlaygroundPage() {
         </button>
       </div>
 
+      {/* Shared account selector for multi/signin tabs */}
+      {(tab === 'multi' || tab === 'signin') && (
+        <section className="player-card" aria-label="选择账号">
+          <div className="d-flex align-items-center justify-content-between mb-2">
+            <h2 className="param-label mb-0" style={{ fontSize: 14 }}>👥 选择账号 ({selectedAccounts.length}/{accounts.length})</h2>
+            <button className="btn btn-sm btn-outline-secondary" onClick={() => setSelectedAccounts(prev => prev.length === accounts.length ? [] : accounts.map(a => a.id))} style={{ fontSize: 11 }}>
+              {selectedAccounts.length === accounts.length ? '取消' : '全选'}
+            </button>
+          </div>
+          {accounts.length === 0 ? (
+            <div className="alert alert-warning" style={{ fontSize: 12, marginBottom: 0 }}>请先到「账号管理」添加账号</div>
+          ) : (
+            <div className="artist-list" role="listbox" aria-label="账号列表" aria-multiselectable="true" style={{ maxHeight: 180 }}>
+              {accounts.map(acc => (
+                <div key={acc.id} className={`artist-item ${selectedAccounts.includes(acc.id) ? 'selected' : ''}`} onClick={() => toggleAccountSelection(acc.id)} role="option" aria-selected={selectedAccounts.includes(acc.id)} tabIndex={0}>
+                  <div className="artist-avatar" aria-hidden="true">
+                    {acc.avatar ? <img src={acc.avatar} alt="" style={{ width: 28, height: 28, borderRadius: '50%' }} /> : '🎵'}
+                  </div>
+                  <span className="artist-name" style={{ fontSize: 12 }}>{acc.nickname || acc.name}</span>
+                  {acc.vipType > 0 && <span style={{ fontSize: 9, padding: '1px 3px', background: '#ff4d4f', color: '#fff', borderRadius: 3 }}>VIP</span>}
+                  {acc.status === 'expired' && <span style={{ fontSize: 9, padding: '1px 3px', background: '#d9d9d9', color: '#666', borderRadius: 3 }}>失效</span>}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* ==================== PLAYER TAB ==================== */}
       {tab === 'player' && (
         <>
@@ -1044,6 +1243,18 @@ export default function PlaygroundPage() {
               </div>
             )}
           </section>
+
+          {selectedArtist && accounts.length > 0 && (
+            <section className="player-card" aria-label="播放账号">
+              <label className="param-label">播放账号</label>
+              <select className="form-select form-select-sm" value={playerAccountId} onChange={(e) => setPlayerAccountId(e.target.value)}>
+                <option value="">选择账号...</option>
+                {accounts.map(acc => (
+                  <option key={acc.id} value={acc.id}>{acc.nickname || acc.name}{acc.vipType > 0 ? ' [VIP]' : ''}</option>
+                ))}
+              </select>
+            </section>
+          )}
 
           {selectedArtist && (
             <section className="player-card" aria-label="播放设置">
@@ -1127,6 +1338,12 @@ export default function PlaygroundPage() {
             </section>
           )}
 
+          {!accounts.length && (
+            <section className="player-card" aria-label="账号提示">
+              <div className="alert alert-warning" style={{ fontSize: 12, marginBottom: 0 }}>请先到「账号管理」添加账号才能播放</div>
+            </section>
+          )}
+
           {currentSong && (
             <section className="player-card now-playing-card" aria-label="正在播放" aria-live="polite">
               <div className="now-playing-info">
@@ -1184,35 +1401,6 @@ export default function PlaygroundPage() {
       {/* ==================== MULTI-THREAD TAB ==================== */}
       {tab === 'multi' && (
         <>
-          {/* Account Selection */}
-          <section className="player-card" aria-label="选择账号">
-            <div className="d-flex align-items-center justify-content-between mb-2">
-              <h2 className="param-label mb-0" style={{ fontSize: 14 }}>👥 选择账号 ({multiSelectedAccounts.length}/{accounts.length})</h2>
-              <button className="btn btn-sm btn-outline-secondary" onClick={() => setMultiSelectedAccounts(prev => prev.length === accounts.length ? [] : accounts.map(a => getAccountKey(a)))} style={{ fontSize: 11 }}>
-                {multiSelectedAccounts.length === accounts.length ? '取消' : '全选'}
-              </button>
-            </div>
-            {accounts.length === 0 ? (
-              <div className="alert alert-warning" style={{ fontSize: 12, marginBottom: 0 }}>请先到「账号管理」添加账号</div>
-            ) : (
-              <div className="artist-list" role="listbox" aria-label="账号列表" aria-multiselectable="true" style={{ maxHeight: 180 }}>
-                {accounts.map(acc => {
-                  const key = getAccountKey(acc)
-                  return (
-                    <div key={key} className={`artist-item ${multiSelectedAccounts.includes(key) ? 'selected' : ''}`} onClick={() => setMultiSelectedAccounts(prev => prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key])} role="option" aria-selected={multiSelectedAccounts.includes(key)} tabIndex={0}>
-                      <div className="artist-avatar" aria-hidden="true">
-                        {acc.avatar ? <img src={acc.avatar} alt="" style={{ width: 28, height: 28, borderRadius: '50%' }} /> : '🎵'}
-                      </div>
-                      <span className="artist-name" style={{ fontSize: 12 }}>{acc.nickname || acc.name}</span>
-                      {acc.vipType > 0 && <span style={{ fontSize: 9, padding: '1px 3px', background: '#ff4d4f', color: '#fff', borderRadius: 3 }}>VIP</span>}
-                      {acc.status === 'expired' && <span style={{ fontSize: 9, padding: '1px 3px', background: '#d9d9d9', color: '#666', borderRadius: 3 }}>失效</span>}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </section>
-
           {/* Song Selection */}
           <section className="player-card" aria-label="选择歌曲">
             <h2 className="param-label mb-2" style={{ fontSize: 14 }}>🎵 歌曲列表 ({multiSongs.length} 首)</h2>
@@ -1302,8 +1490,14 @@ export default function PlaygroundPage() {
               </div>
             </div>
             <div className="d-flex gap-3 mt-2" style={{ fontSize: 12 }}>
-              <span>线程总数: <strong>{multiSelectedAccounts.length * threadsPerAccount}</strong></span>
-              <span>每线程: <strong>{multiSelectedAccounts.length * threadsPerAccount > 0 ? Math.ceil(multiSongs.length / (multiSelectedAccounts.length * threadsPerAccount)) : 0}</strong> 首</span>
+              <label className="d-flex align-items-center gap-1" style={{ cursor: 'pointer', fontSize: 12 }}>
+                <input type="checkbox" checked={multiFullPlay} onChange={(e) => setMultiFullPlay(e.target.checked)} />
+                完整播放音乐（每线程独立播放，耗时较长）
+              </label>
+            </div>
+            <div className="d-flex gap-3 mt-2" style={{ fontSize: 12 }}>
+              <span>线程总数: <strong>{selectedAccounts.length * threadsPerAccount}</strong></span>
+              <span>每线程: <strong>{selectedAccounts.length * threadsPerAccount > 0 ? Math.ceil(multiSongs.length / (selectedAccounts.length * threadsPerAccount)) : 0}</strong> 首</span>
               <span>预计: <strong>~{Math.ceil(multiSongs.length * multiDelayMs / 1000 / 60)}</strong> 分钟</span>
             </div>
           </section>
@@ -1313,7 +1507,7 @@ export default function PlaygroundPage() {
             <div className="d-flex align-items-center justify-content-between mb-2">
               <h2 className="param-label mb-0" style={{ fontSize: 14 }}>🚀 运行</h2>
               {!isMultiRunning ? (
-                <button className="btn btn-sm btn-success" onClick={startMultiPlay} disabled={multiSelectedAccounts.length === 0 || multiSongs.length === 0}>开始多线程</button>
+                <button className="btn btn-sm btn-success" onClick={startMultiPlay} disabled={selectedAccounts.length === 0 || multiSongs.length === 0}>开始多线程</button>
               ) : (
                 <button className="btn btn-sm btn-danger" onClick={stopMulti}>停止</button>
               )}
@@ -1376,32 +1570,6 @@ export default function PlaygroundPage() {
       {/* ==================== SIGN-IN TAB ==================== */}
       {tab === 'signin' && (
         <>
-          {/* Account Selection */}
-          <section className="player-card" aria-label="选择账号">
-            <div className="d-flex align-items-center justify-content-between mb-2">
-              <h2 className="param-label mb-0" style={{ fontSize: 14 }}>👥 选择账号 ({selectedAccounts.length}/{accounts.length})</h2>
-              <button className="btn btn-sm btn-outline-secondary" onClick={() => setSelectedAccounts(prev => prev.length === accounts.length ? [] : accounts.map(a => a.id))} style={{ fontSize: 11 }}>
-                {selectedAccounts.length === accounts.length ? '取消' : '全选'}
-              </button>
-            </div>
-            {accounts.length === 0 ? (
-              <div className="alert alert-warning" style={{ fontSize: 12, marginBottom: 0 }}>请先到「账号管理」添加账号</div>
-            ) : (
-              <div className="artist-list" role="listbox" aria-label="账号列表" aria-multiselectable="true" style={{ maxHeight: 200 }}>
-                {accounts.map(acc => (
-                  <div key={acc.id} className={`artist-item ${selectedAccounts.includes(acc.id) ? 'selected' : ''}`} onClick={() => toggleAccountSelection(acc.id)} role="option" aria-selected={selectedAccounts.includes(acc.id)} tabIndex={0}>
-                    <div className="artist-avatar" aria-hidden="true">
-                      {acc.avatar ? <img src={acc.avatar} alt="" style={{ width: 28, height: 28, borderRadius: '50%' }} /> : '🎵'}
-                    </div>
-                    <span className="artist-name" style={{ fontSize: 12 }}>{acc.nickname || acc.name}</span>
-                    {acc.vipType > 0 && <span style={{ fontSize: 9, padding: '1px 3px', background: '#ff4d4f', color: '#fff', borderRadius: 3 }}>VIP</span>}
-                    {acc.status === 'expired' && <span style={{ fontSize: 9, padding: '1px 3px', background: '#d9d9d9', color: '#666', borderRadius: 3 }}>失效</span>}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
           {/* Scrobble Song Selection */}
           <section className="player-card" aria-label="听歌打卡歌曲">
             <div className="d-flex align-items-center justify-content-between mb-2">
@@ -1412,6 +1580,7 @@ export default function PlaygroundPage() {
             </div>
             {showScrobblePanel && (
               <div className="mt-2">
+                {/* Song Search */}
                 <div className="d-flex gap-2 mb-2">
                   <input type="text" className="form-control form-control-sm" placeholder="搜索歌曲名..." value={scrobbleSearch} onChange={(e) => setScrobbleSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') searchScrobbleSongs() }} />
                   <button className="btn btn-sm btn-primary" onClick={searchScrobbleSongs} disabled={scrobbleSearching}>{scrobbleSearching ? '...' : '搜索'}</button>
@@ -1423,6 +1592,23 @@ export default function PlaygroundPage() {
                     完整播放
                   </label>
                 </div>
+                {/* Artist Search */}
+                <div className="d-flex gap-2 mb-2">
+                  <input type="text" className="form-control form-control-sm" placeholder="搜索歌手，加载全部歌曲..." value={scrobbleArtistSearch} onChange={(e) => setScrobbleArtistSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') searchScrobbleArtist() }} />
+                  <button className="btn btn-sm btn-info" onClick={searchScrobbleArtist} disabled={scrobbleArtistSearching} style={{ whiteSpace: 'nowrap' }}>{scrobbleArtistSearching ? '...' : '搜索歌手'}</button>
+                </div>
+                {scrobbleArtistResults.length > 0 && (
+                  <div style={{ maxHeight: 120, overflow: 'auto', border: '1px solid #e6f7ff', borderRadius: 4, padding: 4, marginBottom: 8, background: '#e6f7ff' }}>
+                    {scrobbleArtistResults.map(artist => (
+                      <div key={artist.id} style={{ padding: '3px 6px', borderRadius: 3, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, fontSize: 11 }} onClick={() => loadSongsByArtist(artist.id)}>
+                        <span>🎤</span>
+                        <span style={{ flex: 1 }}>{artist.name}</span>
+                        <span style={{ color: '#999', fontSize: 10 }}>{artist.musicSize || 0} 首</span>
+                        <button className="btn btn-sm btn-outline-info" style={{ padding: '0 4px', fontSize: 10 }} disabled={scrobbleArtistLoadingSongs}>加载</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {scrobbleResults.length > 0 && (
                   <div style={{ maxHeight: 120, overflow: 'auto', border: '1px solid #eee', borderRadius: 4, padding: 4, marginBottom: 8 }}>
                     {scrobbleResults.map(song => (

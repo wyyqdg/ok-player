@@ -1,21 +1,9 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { callApi } from '../api/client'
-import { encryptAccounts, decryptAccounts } from '../utils/crypto'
+import { addAccount, fetchAccounts, updateAccount, deleteAccount, type StoredAccount } from '../api/accounts'
+import { decryptAccounts } from '../utils/crypto'
 
-interface Account {
-  id: string
-  name: string
-  phone?: string
-  email?: string
-  cookie: string
-  avatar?: string
-  nickname?: string
-  loginTime: number
-  vipType: number
-  status: 'unknown' | 'valid' | 'expired' | 'checking'
-  uid?: number
-  level?: number
-}
+type Account = StoredAccount
 
 interface LoginPageProps {
   cookie: string
@@ -24,7 +12,6 @@ interface LoginPageProps {
 
 type LoginMethod = 'phone' | 'email' | 'qrcode' | 'captcha' | 'guest'
 
-const STORAGE_KEY = 'netease_accounts'
 const ACTIVE_KEY = 'netease_active_account'
 
 export default function LoginPage({ cookie, setCookie }: LoginPageProps) {
@@ -42,43 +29,72 @@ export default function LoginPage({ cookie, setCookie }: LoginPageProps) {
   const [loginResult, setLoginResult] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null)
   const [showDetail, setShowDetail] = useState<string | null>(null)
   const [detailData, setDetailData] = useState<Record<string, any> | null>(null)
+  const [migrating, setMigrating] = useState(false)
   const [qrKey, setQrKey] = useState('')
   const [qrImg, setQrImg] = useState('')
   const [qrStatus, setQrStatus] = useState('')
   const qrTimerRef = useRef<number | null>(null)
   const captchaTimerRef = useRef<number | null>(null)
+  const migratedRef = useRef(false)
 
-  useEffect(() => {
+useEffect(() => {
     (async () => {
       try {
-        const saved = localStorage.getItem(STORAGE_KEY)
-        if (saved) {
-          const parsed = JSON.parse(saved)
-          setAccounts(await decryptAccounts(parsed))
-        }
-        const activeId = localStorage.getItem(ACTIVE_KEY)
-        if (activeId) setActiveAccountId(activeId)
+        const accs = await fetchAccounts()
+        setAccounts(accs)
+        if (accs.length > 0) setActiveAccountId(accs[0].id)
+        // send accounts to port 8001 for cookie access
+        try {
+          await fetch('http://localhost:8001/api/accounts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(accs),
+          })
+        } catch {}
       } catch { /* ignore */ }
     })()
-    return () => {
-      if (qrTimerRef.current) clearInterval(qrTimerRef.current)
-      if (captchaTimerRef.current) clearInterval(captchaTimerRef.current)
-    }
-  }, [])
-
-  const saveAccounts = useCallback(async (accs: Account[]) => {
-    setAccounts(accs)
-    try {
-      const encrypted = await encryptAccounts(accs)
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(encrypted))
-    } catch {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(accs))
-    }
   }, [])
 
   const showMsg = (type: 'success' | 'error' | 'info', text: string) => {
     setLoginResult({ type, text })
     setTimeout(() => setLoginResult(null), 6000)
+  }
+
+  const migrateLocalAccounts = async () => {
+    setMigrating(true)
+    try {
+      const STORAGE_KEY = 'netease_accounts'
+      const saved = localStorage.getItem(STORAGE_KEY)
+      if (!saved) { showMsg('info', '本地无账号数据'); return }
+      const parsed = JSON.parse(saved)
+      const localAccounts = await decryptAccounts(parsed)
+      if (localAccounts.length === 0) { showMsg('info', '本地账号为空'); return }
+      let synced = 0
+      for (const acc of localAccounts) {
+        try {
+          await addAccount({
+            name: acc.name || acc.nickname || '账号',
+            phone: acc.phone,
+            email: acc.email,
+            cookie: acc.cookie,
+            nickname: acc.nickname || '',
+            avatar: acc.avatar || '',
+            vipType: acc.vipType || 0,
+            uid: acc.uid || 0,
+            loginTime: acc.loginTime || Date.now(),
+            status: acc.status || 'unknown',
+          })
+          synced++
+        } catch { /* skip duplicates */ }
+      }
+      showMsg('success', `已同步 ${synced} 个账号到后端`)
+      localStorage.removeItem('netease_accounts')
+      const accs = await fetchAccounts()
+      setAccounts(accs)
+    } catch (e: any) {
+      showMsg('error', `同步失败: ${e.message}`)
+    }
+    setMigrating(false)
   }
 
   // ==================== Captcha Methods ====================
@@ -253,8 +269,7 @@ export default function LoginPage({ cookie, setCookie }: LoginPageProps) {
 
   // ==================== Common Helpers ====================
   const addAccountFromCookie = async (c: string, overrideName?: string) => {
-    const newAccount: Account = {
-      id: String(Date.now()),
+    const newAccount: Omit<Account, 'id'> = {
       name: overrideName || phone || email || '账号',
       phone: method !== 'email' && method !== 'guest' ? phone : undefined,
       email: method === 'email' ? email : undefined,
@@ -262,41 +277,47 @@ export default function LoginPage({ cookie, setCookie }: LoginPageProps) {
       loginTime: Date.now(),
       vipType: 0,
       status: 'unknown',
+      nickname: '',
+      avatar: '',
+      uid: 0,
     }
-    const updated = [...accounts, newAccount]
-    await saveAccounts(updated)
-    setActiveAccountId(newAccount.id)
-    localStorage.setItem(ACTIVE_KEY, newAccount.id)
-    setCookie(c)
-    // Auto check
-    setTimeout(() => checkAccountStatus(newAccount, updated), 500)
+    try {
+      const saved = await addAccount(newAccount)
+      setAccounts(prev => {
+        if (prev.some(a => a.id === saved.id)) return prev
+        return [...prev, { ...saved, cookie: c }]
+      })
+      setActiveAccountId(saved.id)
+      localStorage.setItem(ACTIVE_KEY, saved.id)
+      setCookie(c)
+      setTimeout(() => checkAccountStatus({ ...saved, cookie: c }), 500)
+    } catch (e: any) {
+      showMsg('error', `保存账号失败: ${e.message}`)
+    }
   }
 
   // ==================== Account Management ====================
-  const checkAccountStatus = async (account: Account, baseAccounts?: Account[]) => {
-    const list = baseAccounts || accounts
-    const updated = list.map(a => a.id === account.id ? { ...a, status: 'checking' as const } : a)
-    if (!baseAccounts) await saveAccounts(updated)
-
+  const checkAccountStatus = async (account: Account) => {
+    setAccounts(prev => prev.map(a => a.id === account.id ? { ...a, status: 'checking' as const } : a))
     try {
       const res = await callApi('/login/status', { cookie: account.cookie })
       if (res.data?.data?.code === 200 && res.data?.data?.profile) {
-        const fixed = updated.map(a => a.id === account.id ? {
-          ...a,
-          status: 'valid' as const,
-          nickname: res.data.data.profile.nickname || a.nickname,
-          avatar: res.data.data.profile.avatarUrl || a.avatar,
-          uid: res.data.data.profile.userId,
-          vipType: res.data.data.profile.vipType ?? a.vipType,
-        } : a)
-        await saveAccounts(fixed)
+        const profile = res.data.data.profile
+        await updateAccount(account.id, {
+          status: 'valid',
+          nickname: profile.nickname || account.nickname,
+          avatar: profile.avatarUrl || account.avatar,
+          uid: profile.userId || account.uid,
+          vipType: profile.vipType ?? account.vipType,
+        })
+        setAccounts(prev => prev.map(a => a.id === account.id ? { ...a, status: 'valid' as const, nickname: profile.nickname || a.nickname, avatar: profile.avatarUrl || a.avatar, uid: profile.userId, vipType: profile.vipType ?? a.vipType } : a))
       } else {
-        const fixed = updated.map(a => a.id === account.id ? { ...a, status: 'expired' as const } : a)
-        await saveAccounts(fixed)
+        await updateAccount(account.id, { status: 'expired' })
+        setAccounts(prev => prev.map(a => a.id === account.id ? { ...a, status: 'expired' as const } : a))
       }
     } catch {
-      const fixed = updated.map(a => a.id === account.id ? { ...a, status: 'expired' as const } : a)
-      await saveAccounts(fixed)
+      await updateAccount(account.id, { status: 'expired' })
+      setAccounts(prev => prev.map(a => a.id === account.id ? { ...a, status: 'expired' as const } : a))
     }
   }
 
@@ -336,13 +357,8 @@ export default function LoginPage({ cookie, setCookie }: LoginPageProps) {
     try {
       const res = await callApi('/login/refresh', { cookie: acc.cookie })
       if (res.data?.code === 200 && res.data?.cookie) {
-        const fixed = accounts.map(a => a.id === acc.id ? {
-          ...a,
-          cookie: res.data.cookie,
-          status: 'valid' as const,
-          loginTime: Date.now(),
-        } : a)
-        await saveAccounts(fixed)
+        await updateAccount(acc.id, { cookie: res.data.cookie, status: 'valid', loginTime: Date.now() })
+        setAccounts(prev => prev.map(a => a.id === acc.id ? { ...a, cookie: res.data.cookie, status: 'valid' as const } : a))
         if (activeAccountId === acc.id) setCookie(res.data.cookie)
         showMsg('success', '刷新登录成功')
       } else {
@@ -355,17 +371,17 @@ export default function LoginPage({ cookie, setCookie }: LoginPageProps) {
   }
 
   const logoutAccount = async (acc: Account) => {
+    // 异步登出（不阻塞删除）
+    callApi('/logout', { cookie: acc.cookie }).catch(() => {})
     try {
-      await callApi('/logout', { cookie: acc.cookie })
-    } catch { /* ignore */ }
-    const updated = accounts.filter(a => a.id !== acc.id)
-    await saveAccounts(updated)
+      await deleteAccount(acc.id)
+    } catch { /* server delete failed, still remove from local */ }
+    setAccounts(prev => prev.filter(a => a.id !== acc.id))
     if (activeAccountId === acc.id) {
       setActiveAccountId(null)
       setCookie('')
       localStorage.removeItem(ACTIVE_KEY)
     }
-    showMsg('info', '已退出')
   }
 
   const switchAccount = (acc: Account) => {
@@ -624,6 +640,9 @@ export default function LoginPage({ cookie, setCookie }: LoginPageProps) {
             已保存账号 ({accounts.length})
           </h2>
           <div className="d-flex gap-1">
+            <button className="btn btn-sm btn-outline-success" onClick={migrateLocalAccounts} disabled={migrating}>
+              {migrating ? '同步中...' : '⬆ 同步到后端'}
+            </button>
             {accounts.length > 0 && (
               <button className="btn btn-sm btn-outline-primary" onClick={checkAllAccounts}>
                 全部检查
@@ -656,9 +675,9 @@ export default function LoginPage({ cookie, setCookie }: LoginPageProps) {
                     {acc.vipType > 0 && (
                       <span style={{ fontSize: 9, padding: '1px 4px', background: '#ff4d4f', color: '#fff', borderRadius: 3 }}>VIP</span>
                     )}
-                    {acc.level != null && acc.level > 0 && (
-                      <span style={{ fontSize: 9, padding: '1px 4px', background: '#722ed1', color: '#fff', borderRadius: 3 }}>Lv{acc.level}</span>
-                    )}
+                     {acc.uid != null && acc.uid > 0 && (
+                       <span style={{ fontSize: 9, padding: '1px 4px', background: '#722ed1', color: '#fff', borderRadius: 3 }}>UID:{acc.uid}</span>
+                     )}
                     {getStatusBadge(acc.status)}
                     {activeAccountId === acc.id && (
                       <span style={{ fontSize: 9, padding: '1px 4px', background: '#1890ff', color: '#fff', borderRadius: 3 }}>当前</span>

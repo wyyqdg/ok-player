@@ -230,6 +230,27 @@ a.touch-link {
   font-weight: 500;
 }
 
+.sidebar-item-highlight {
+  font-size: 14px;
+  font-weight: 600;
+  padding: 14px 16px;
+  color: #222;
+  background: linear-gradient(135deg, #fafbff 0%, #f3f5ff 100%);
+  border-left: 3px solid #faad14;
+  margin: 4px 0;
+}
+
+.sidebar-item-highlight:hover,
+.sidebar-item-highlight:focus-visible {
+  background: linear-gradient(135deg, #fff7e6 0%, #fff2d9 100%);
+}
+
+.sidebar-item-highlight.active {
+  background: linear-gradient(135deg, #fff7e6 0%, #ffe7ba 100%);
+  border-left-color: #fa8c16;
+  color: #d46b08;
+}
+
 .sidebar-icon {
   font-size: 16px;
   width: 22px;

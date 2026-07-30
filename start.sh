@@ -1,6 +1,6 @@
 #!/bin/bash
 # 网易云音乐 API 工具 - 启动脚本
-# 只启动后端 (3000) 和前端 (5173)
+# 后端 (3000) + 前端 (5173)
 
 set -e
 
@@ -59,8 +59,5 @@ echo "  后端: $LOG_DIR/backend.log"
 echo "  前端: $LOG_DIR/frontend.log"
 echo ""
 echo "进程已后台运行，关闭终端后仍保持运行。"
-echo "使用以下命令查看状态:"
-echo "  ps aux | grep -E 'node app.js|vite'"
-echo ""
 echo "使用以下命令停止服务:"
 echo "  bash /workspace/stop.sh"

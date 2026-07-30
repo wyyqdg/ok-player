@@ -7,6 +7,8 @@ import HomePage from './pages/HomePage'
 import AllApisPage from './pages/AllApisPage'
 import PlaygroundPage from './pages/PlaygroundPage'
 import LoginPage from './pages/LoginPage'
+import ListenTogetherPage from './pages/ListenTogetherPage'
+import TasksPage from './pages/TasksPage'
 
 function App() {
   const [currentPage, setCurrentPage] = useState<string>('playground')
@@ -57,39 +59,41 @@ function App() {
       onCategorySelect={handleCategorySelect}
       onBreadcrumb={handleBreadcrumb}
     >
-      {currentPage === 'home' && (
-        <HomePage
-          categories={apiCategories}
-          onCategorySelect={handleCategorySelect}
-        />
-      )}
-      {currentPage === 'all' && (
-        <AllApisPage
-          categories={apiCategories}
-          onApiSelect={(api) => {
-            setSelectedApi(api)
-            setResponse(null)
-            const cat = apiCategories.find(c => c.apis.some(a => a.path === api.path && a.name === api.name))
-            if (cat) setSelectedCategory(cat.id)
-            setCurrentPage('category')
-          }}
-        />
-      )}
-      {currentPage === 'category' && selectedCategory && (
-        <ApiCategoryPage
-          category={apiCategories.find(c => c.id === selectedCategory)!}
-          selectedApi={selectedApi}
-          onApiSelect={handleApiSelect}
-          onCallApi={handleCallApi}
-          response={response}
-          loading={loading}
-        />
-      )}
-      {currentPage === 'playground' && <PlaygroundPage />}
-      {currentPage === 'login' && (
-        <LoginPage cookie={cookie} setCookie={setCookie} />
-      )}
-    </Layout>
+        {currentPage === 'home' && (
+          <HomePage
+            categories={apiCategories}
+            onCategorySelect={handleCategorySelect}
+          />
+        )}
+        {currentPage === 'all' && (
+          <AllApisPage
+            categories={apiCategories}
+            onApiSelect={(api) => {
+              setSelectedApi(api)
+              setResponse(null)
+              const cat = apiCategories.find(c => c.apis.some(a => a.path === api.path && a.name === api.name))
+              if (cat) setSelectedCategory(cat.id)
+              setCurrentPage('category')
+            }}
+          />
+        )}
+        {currentPage === 'category' && selectedCategory && (
+          <ApiCategoryPage
+            category={apiCategories.find(c => c.id === selectedCategory)!}
+            selectedApi={selectedApi}
+            onApiSelect={handleApiSelect}
+            onCallApi={handleCallApi}
+            response={response}
+            loading={loading}
+          />
+        )}
+        {currentPage === 'playground' && <PlaygroundPage />}
+        {currentPage === 'listentogether' && <ListenTogetherPage />}
+        {currentPage === 'tasks' && <TasksPage />}
+        {currentPage === 'login' && (
+          <LoginPage cookie={cookie} setCookie={setCookie} />
+        )}
+      </Layout>
   )
 }
 

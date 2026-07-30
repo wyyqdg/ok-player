@@ -152,6 +152,18 @@ export default function Layout({
           </div>
 
           <div
+            className={`sidebar-item ${currentPage === 'listentogether' ? 'active' : ''}`}
+            onClick={() => handleNav(() => onBreadcrumb('listentogether'))}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleNav(() => onBreadcrumb('listentogether')) }}
+            role="button"
+            tabIndex={0}
+            aria-current={currentPage === 'listentogether' ? 'page' : undefined}
+          >
+            <span className="sidebar-icon" aria-hidden="true">🎧</span>
+            <span>一起听</span>
+          </div>
+
+          <div
             className={`sidebar-item ${currentPage === 'all' ? 'active' : ''}`}
             onClick={() => handleNav(() => onBreadcrumb('all'))}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleNav(() => onBreadcrumb('all')) }}
@@ -177,6 +189,18 @@ export default function Layout({
           </div>
 
           <hr className="sidebar-divider" aria-hidden="true" />
+
+          <div
+            className={`sidebar-item sidebar-item-highlight ${currentPage === 'tasks' ? 'active' : ''}`}
+            onClick={() => handleNav(() => onBreadcrumb('tasks'))}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleNav(() => onBreadcrumb('tasks')) }}
+            role="button"
+            tabIndex={0}
+            aria-current={currentPage === 'tasks' ? 'page' : undefined}
+          >
+            <span className="sidebar-icon" aria-hidden="true">⚡</span>
+            <span>自动化任务</span>
+          </div>
 
           {categories.map(cat => (
             <div
@@ -208,6 +232,8 @@ export default function Layout({
             首页
           </span>
           {currentPage === 'playground' && <><span className="breadcrumb-sep" aria-hidden="true">/</span><span>播放与签到</span></>}
+          {currentPage === 'listentogether' && <><span className="breadcrumb-sep" aria-hidden="true">/</span><span>一起听</span></>}
+          {currentPage === 'tasks' && <><span className="breadcrumb-sep" aria-hidden="true">/</span><span>自动化任务</span></>}
           {currentPage === 'all' && <><span className="breadcrumb-sep" aria-hidden="true">/</span><span>全部接口</span></>}
           {currentPage === 'login' && <><span className="breadcrumb-sep" aria-hidden="true">/</span><span>账号管理</span></>}
           {currentPage === 'category' && selectedCategory && (

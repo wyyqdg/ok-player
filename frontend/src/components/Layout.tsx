@@ -202,6 +202,18 @@ export default function Layout({
             <span>自动化任务</span>
           </div>
 
+          <div
+            className={`sidebar-item ${currentPage === 'dual' ? 'active' : ''}`}
+            onClick={() => handleNav(() => onBreadcrumb('dual'))}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleNav(() => onBreadcrumb('dual')) }}
+            role="button"
+            tabIndex={0}
+            aria-current={currentPage === 'dual' ? 'page' : undefined}
+          >
+            <span className="sidebar-icon" aria-hidden="true">👀</span>
+            <span>双账号检测</span>
+          </div>
+
           {categories.map(cat => (
             <div
               key={cat.id}
@@ -234,6 +246,7 @@ export default function Layout({
           {currentPage === 'playground' && <><span className="breadcrumb-sep" aria-hidden="true">/</span><span>播放与签到</span></>}
           {currentPage === 'listentogether' && <><span className="breadcrumb-sep" aria-hidden="true">/</span><span>一起听</span></>}
           {currentPage === 'tasks' && <><span className="breadcrumb-sep" aria-hidden="true">/</span><span>自动化任务</span></>}
+          {currentPage === 'dual' && <><span className="breadcrumb-sep" aria-hidden="true">/</span><span>双账号检测</span></>}
           {currentPage === 'all' && <><span className="breadcrumb-sep" aria-hidden="true">/</span><span>全部接口</span></>}
           {currentPage === 'login' && <><span className="breadcrumb-sep" aria-hidden="true">/</span><span>账号管理</span></>}
           {currentPage === 'category' && selectedCategory && (

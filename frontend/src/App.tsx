@@ -9,6 +9,7 @@ import PlaygroundPage from './pages/PlaygroundPage'
 import LoginPage from './pages/LoginPage'
 import ListenTogetherPage from './pages/ListenTogetherPage'
 import TasksPage from './pages/TasksPage'
+import DualMonitorPage from './pages/DualMonitorPage'
 
 function App() {
   const [currentPage, setCurrentPage] = useState<string>('playground')
@@ -90,6 +91,7 @@ function App() {
         {currentPage === 'playground' && <PlaygroundPage />}
         {currentPage === 'listentogether' && <ListenTogetherPage />}
         {currentPage === 'tasks' && <TasksPage />}
+        {currentPage === 'dual' && <DualMonitorPage />}
         {currentPage === 'login' && (
           <LoginPage cookie={cookie} setCookie={setCookie} />
         )}

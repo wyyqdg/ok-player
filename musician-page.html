@@ -149,6 +149,11 @@ body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #
       </div>
     </div>
 
+    <div class="card" id="accountStatusCard">
+      <div class="section-title">账号状态 <span class="count" id="accountStatusDetail"></span></div>
+      <div id="accountStatusBody"><div class="text-gray">检查中...</div></div>
+    </div>
+
     <div class="card" id="vipInfoCard">
       <div class="section-title">黑胶VIP <span class="count" id="vipLevelName"></span></div>
       <div class="info-row">
@@ -309,7 +314,66 @@ function startQrPoll() {
 async function showDashboard() {
   document.getElementById('loginSection').classList.add('hidden')
   document.getElementById('dashboardSection').classList.remove('hidden')
+  addLog('开始检查账号状态...', 'info')
+  var statusOk = await checkAccountStatus()
   await refreshAll()
+  if (!statusOk) {
+    addLog('账号状态异常，请检查 cookie 是否有效', 'error')
+  }
+}
+
+async function checkAccountStatus() {
+  var body = document.getElementById('accountStatusBody')
+  var detail = document.getElementById('accountStatusDetail')
+  body.innerHTML = '<div class="text-gray">检查中...</div>'
+  try {
+    var loginData = await apiGet('login/status?cookie=' + encodeURIComponent(cookie))
+    var acct = loginData?.data?.profile || {}
+    var uid = acct.userId || acct.nickname || ''
+    var nick = acct.nickname || '未知'
+    var ok = loginData?.data?.account?.status == 0
+
+    var html = ''
+    html += '<div class="info-row"><span class="info-label">登录状态</span><span class="info-value">' + (ok ? '<span class="badge badge-green">有效</span>' : '<span class="badge badge-red">失效/未登录</span>') + ' (' + escHtml(nick) + ')</span></div>'
+
+    var musicianData = null
+    var isMusician = false
+    try { musicianData = await apiGet('musician/tasks/new?cookie=' + encodeURIComponent(cookie)) } catch(e) {}
+    if (musicianData && musicianData.code === 200) {
+      isMusician = true
+      html += '<div class="info-row"><span class="info-label">音乐人</span><span class="info-value"><span class="badge badge-green">是</span></span></div>'
+    } else {
+      html += '<div class="info-row"><span class="info-label">音乐人</span><span class="info-value"><span class="badge badge-red">否</span> ' + escHtml(musicianData?.message || '') + '</span></div>'
+    }
+
+    var vipData = null
+    try { vipData = await apiGet('vip/info/v2?cookie=' + encodeURIComponent(cookie)) } catch(e) {}
+    var redLevel = vipData?.data?.redVipLevel || 0
+    if (vipData && vipData.code === 200) {
+      html += '<div class="info-row"><span class="info-label">黑胶VIP</span><span class="info-value">' + (redLevel > 0 ? '<span class="badge badge-green">' + redLevel + '级</span>' : '<span class="badge badge-red">非VIP</span>') + '</span></div>'
+    }
+
+    var cloudbeanData = null
+    try { cloudbeanData = await apiGet('musician/cloudbean?cookie=' + encodeURIComponent(cookie)) } catch(e) {}
+    var cbCount = cloudbeanData?.data?.cloudBean
+    if (cbCount !== undefined) {
+      html += '<div class="info-row"><span class="info-label">云豆</span><span class="info-value">' + cbCount + '</span></div>'
+    }
+
+    body.innerHTML = html || '<div class="text-gray">无状态信息</div>'
+    var statuses = []
+    if (ok) statuses.push('登录有效')
+    if (isMusician) statuses.push('是音乐人')
+    if (redLevel > 0) statuses.push(redLevel + '级VIP')
+    detail.textContent = statuses.join(' / ') || '异常'
+    addLog('账号状态: 登录' + (ok?'有效':'失效') + ', 音乐人' + (isMusician?'是':'否') + ', VIP' + (redLevel>0?redLevel+'级':'无'), 'info')
+    return ok
+  } catch (e) {
+    body.innerHTML = '<div class="text-red">检查失败: ' + escHtml(e.message) + '</div>'
+    detail.textContent = '检查失败'
+    addLog('账号状态检查失败: ' + e.message, 'error')
+    return false
+  }
 }
 
 function logout() {
@@ -325,6 +389,7 @@ function logout() {
 
 async function refreshAll() {
   await Promise.all([
+    checkAccountStatus(),
     loadMusicianInfo(),
     loadNewTasks(),
     loadCycleTasks(),
@@ -337,7 +402,8 @@ async function refreshAll() {
 
 async function loadMusicianInfo() {
   try {
-    const [tasksData, cloudbeanData] = await Promise.all([
+    const [loginData, tasksData, cloudbeanData] = await Promise.all([
+      apiGet('login/status?cookie=' + encodeURIComponent(cookie)),
       apiGet('musician/tasks/new?cookie=' + encodeURIComponent(cookie)),
       apiGet('musician/cloudbean?cookie=' + encodeURIComponent(cookie)),
     ])
@@ -346,15 +412,14 @@ async function loadMusicianInfo() {
       document.getElementById('musicianName').textContent = '还不是音乐人'
       document.getElementById('musicianLevel').textContent = tasksData.message || '请先入驻成为音乐人'
     } else {
-      const name = tasksData?.data?.musicianInfo?.nickname || '音乐人'
+      const name = loginData?.data?.profile?.nickname || '音乐人'
       document.getElementById('musicianName').textContent = name
       document.getElementById('avatarText').textContent = name.charAt(0)
-      const level = tasksData?.data?.musicianInfo?.levelName || ''
-      document.getElementById('musicianLevel').textContent = level ? '等级: ' + level : ''
       if (cloudbeanData.code === 200) {
         const cb = cloudbeanData.data
-        document.getElementById('cloudbeanDisplay').innerHTML = (cb.cloudbeanCount || 0) + ' <span>云豆</span>'
-        document.getElementById('cloudbeanDetail').textContent = '总计获得: ' + (cb.cloudbeanTotal || 0)
+        document.getElementById('musicianLevel').textContent = cb.musicianLevel ? '等级: ' + cb.musicianLevel : ''
+        document.getElementById('cloudbeanDisplay').innerHTML = (cb.cloudBean || 0) + ' <span>云豆</span>'
+        document.getElementById('cloudbeanDetail').textContent = '上限: ' + (cb.maxCloudBean || 0)
       }
       addLog('加载音乐人信息成功', 'success')
     }
@@ -364,25 +429,26 @@ async function loadMusicianInfo() {
 }
 
 function renderTaskItem(task) {
-  const id = task.userMissionId || task.id || ''
-  const name = task.missionName || task.name || '未知任务'
-  const desc = task.description || task.desc || ''
-  const progress = task.progress || 0
-  const target = task.target || 1
-  const pct = Math.min(100, (progress / target) * 100)
-  const reward = task.reward?.cloudBean || task.cloudBean || 0
-  const period = task.period || ''
+  const name = task.name || task.description || task.missionName || '未知任务'
+  const desc = task.description || ''
+  const progress = task.progressRate || task.progress || 0
+  const reward = task.rewardId || 0
+  const period = task.period
   const status = task.status || 0
-  const finished = status === 1 || progress >= target
-  const canClaim = task.rewardStatus === 1 || (finished && !task.rewarded)
+  const finished = status === 20 || status === 100 || progress >= 1
 
-  const periodMap = { 'WEEK': '每周', 'MONTH': '每月', 'DAY': '每日', 'ONCE': '一次性' }
-  const periodText = periodMap[period] || period
+  const stages = task.userStageTargetList || []
+  const unclaimedStage = stages.find(function(s) { return s.status === 100 && s.rewardType && !task.hasSendWorth })
+  const claimId = (unclaimedStage && unclaimedStage.userMissionId) || (stages.length > 0 ? stages[stages.length - 1].userMissionId : null)
+  const needReceive = !!claimId || task.needToReceive == 1
+
+  const periodMap = { '1': '每日', '2': '每周', '3': '每月', 'WEEK': '每周', 'MONTH': '每月', 'DAY': '每日', 'ONCE': '一次性' }
+  const periodText = periodMap[period] || period || ''
 
   var html = '<div class="task-item">'
   html += '<div class="task-header">'
-  html += '<div><div class="task-name">' + escHtml(name) + ' <span class="badge badge-gray">' + escHtml(periodText) + '</span></div>'
-  if (desc) html += '<div class="task-desc">' + escHtml(desc) + '</div>'
+  html += '<div><div class="task-name">' + escHtml(name) + (periodText ? ' <span class="badge badge-gray">' + escHtml(periodText) + '</span>' : '') + '</div>'
+  if (desc && desc !== name) html += '<div class="task-desc">' + escHtml(desc) + '</div>'
   html += '</div>'
   html += '<div>'
   if (finished) {
@@ -391,15 +457,13 @@ function renderTaskItem(task) {
     html += '<span class="badge badge-blue">进行中</span>'
   }
   html += '</div></div>'
-  html += '<div class="task-reward">奖励: ' + reward + ' 云豆</div>'
-  if (target > 1) {
-    html += '<div class="task-progress"><div class="task-progress-bar" style="width:' + pct + '%"></div></div>'
-    html += '<div class="task-footer"><span class="task-status">' + progress + '/' + target + '</span>'
-  } else {
-    html += '<div class="task-footer">'
+  if (reward) html += '<div class="task-reward">奖励ID: ' + reward + '</div>'
+  if (!finished) {
+    html += '<div class="task-progress"><div class="task-progress-bar" style="width:' + (progress * 100) + '%"></div></div>'
   }
-  if (canClaim) {
-    html += '<button class="btn btn-success btn-sm" onclick="claimReward(\'' + id + '\',\'' + period + '\')">领取奖励</button>'
+  html += '<div class="task-footer">'
+  if (finished && needReceive) {
+    html += '<button class="btn btn-success btn-sm" onclick="claimReward(\'' + claimId + '\',\'' + period + '\')">领取奖励</button>'
   } else if (finished) {
     html += '<span class="text-gray" style="font-size:12px">已领取</span>'
   }
@@ -414,16 +478,12 @@ async function loadNewTasks() {
       document.getElementById('newTaskList').innerHTML = '<div class="text-gray">' + escHtml(data.message || '加载失败') + '</div>'
       return
     }
-    const stages = data.data?.stages || []
+    const missions = data.data?.list || []
     var html = ''
     var count = 0
-    stages.forEach(function(stage) {
-      if (!stage.missions || stage.missions.length === 0) return
-      count += stage.missions.length
-      html += '<div class="text-gray" style="font-size:13px;margin:8px 0 4px">' + escHtml(stage.stageName || '') + '</div>'
-      stage.missions.forEach(function(m) {
-        html += renderTaskItem(m)
-      })
+    missions.forEach(function(m) {
+      count++
+      html += renderTaskItem(m)
     })
     document.getElementById('newTaskList').innerHTML = html || '<div class="text-gray">暂无任务</div>'
     document.getElementById('newTaskCount').textContent = count
@@ -441,7 +501,7 @@ async function loadCycleTasks() {
       document.getElementById('cycleTaskList').innerHTML = '<div class="text-gray">' + escHtml(data.message || '加载失败') + '</div>'
       return
     }
-    const missions = data.data?.missions || []
+    const missions = data.data?.list || []
     var html = ''
     missions.forEach(function(m) {
       html += renderTaskItem(m)
@@ -572,7 +632,7 @@ function renderVipMissionV1(m) {
     if (s.rewardName) rewardText += (rewardText ? ' + ' : '') + s.rewardName
     stageStatus = s.stageStatus || 10
   })
-  var finished = status === 60 || status === 70
+  var finished = status === 60 || status === 70 || status === 100
   var canClaim = status === 60 || stageStatus === 20
   var claimed = status === 70 || stageStatus === 30
   var html = '<div class="task-item">'
@@ -804,7 +864,7 @@ async function doVipOnlyTasks() {
         // 浏览/访问类任务 — 直接访问页面URL触发完成
         else if (jumpUrl && jumpUrl.startsWith('http')) {
           try {
-            var fetchRes = await fetch('http://localhost:8002/proxy/fetch-url?url=' + encodeURIComponent(jumpUrl) + '&cookie=' + encodeURIComponent(cookie))
+            var fetchRes = await fetch('/proxy/fetch-url?url=' + encodeURIComponent(jumpUrl) + '&cookie=' + encodeURIComponent(cookie))
             var fetchData = await fetchRes.json()
             if (fetchData.code === 200 || fetchData.status === 200) {
               results.push('访问: ' + name); addLog('访问页面成功: ' + name, 'success')
@@ -824,8 +884,9 @@ async function doVipOnlyTasks() {
           addLog('尝试直接领取: ' + name, 'info')
         }
 
-        // 尝试领取该任务奖励
-        if (mid) {
+        // 尝试领取该任务奖励（仅当任务已完成且可领取）
+        var canClaim = m.missionStatus === 60 || (m.stageProgressDTOS || []).some(function(s) { return s.stageStatus === 20 })
+        if (mid && canClaim) {
           try {
             var cd = await apiGet('vip/growthpoint/get?ids=' + encodeURIComponent(mid) + '&cookie=' + encodeURIComponent(cookie))
             if (cd.code === 200) { results.push('领取奖励: ' + name); addLog('领取奖励成功: ' + name, 'success') }
@@ -859,12 +920,12 @@ async function loadDataOverview() {
     var html = ''
     var items = {
       '累计播放': data.data?.totalPlayCount || 0,
-      '月播放': data.data?.monthPlayCount || 0,
-      '周播放': data.data?.weekPlayCount || 0,
-      '粉丝数': data.data?.fansCount || 0,
-      '关注数': data.data?.followCount || 0,
-      '歌曲数': data.data?.musicCount || 0,
-      '专辑数': data.data?.albumCount || 0,
+      '今日播放': data.data?.playCount || 0,
+      '粉丝播放': data.data?.fansPlayCount || 0,
+      '粉丝数': data.data?.totalFansCount || 0,
+      '作品数': data.data?.productionTotal || 0,
+      '音乐人积分': data.data?.musicianLevelScore || 0,
+      '可提现收入': data.data?.availableExtractIncomeTotal || 0,
     }
     for (var key in items) {
       html += '<div class="info-row"><span class="info-label">' + key + '</span><span class="info-value">' + items[key].toLocaleString() + '</span></div>'
@@ -940,7 +1001,8 @@ function switchLoginTab(tab) {
   if (tab === 'qr') refreshQR()
 }
 
-function loginWithCookie() {
+async function loginWithCookie() {
+  var btn = document.querySelector('#cookieLoginTab .btn-primary')
   var input = document.getElementById('cookieInput').value.trim()
   if (!input) {
     showCookieStatus('请粘贴 Cookie', 'error')
@@ -950,12 +1012,28 @@ function loginWithCookie() {
     showCookieStatus('Cookie 中未找到 MUSIC_U，请检查', 'error')
     return
   }
+  btn.disabled = true
+  btn.textContent = '验证中...'
   cookie = input
-  localStorage.setItem('musician_cookie', cookie)
-  showCookieStatus('登录成功！', 'success')
-  setTimeout(function() {
-    showDashboard()
-  }, 500)
+  try {
+    var verify = await apiGet('login/status?cookie=' + encodeURIComponent(cookie))
+    var profile = verify?.data?.profile || {}
+    var ok = verify?.data?.account?.status == 0
+    if (!ok && !profile.userId) {
+      throw new Error('cookie 无效或已过期')
+    }
+    localStorage.setItem('musician_cookie', cookie)
+    showCookieStatus('登录成功！欢迎 ' + (profile.nickname || '') + '(' + (profile.userId || '') + ')', 'success')
+    btn.disabled = false
+    btn.textContent = '登录'
+    setTimeout(function() {
+      showDashboard()
+    }, 600)
+  } catch (e) {
+    showCookieStatus('登录失败: ' + e.message, 'error')
+    btn.disabled = false
+    btn.textContent = '登录'
+  }
 }
 
 function showCookieStatus(msg, type) {

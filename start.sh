@@ -11,6 +11,16 @@ echo "=========================================="
 echo "  网易云音乐 API 工具 - 启动服务"
 echo "=========================================="
 
+# 启动前先同步上游 backend-api 更新
+echo "[0/3] 检查上游 backend-api 更新..."
+bash /workspace/auto-update-backend-api.sh
+
+# 拉起后台自动更新守护（每 30 分钟检查一次，若已运行则跳过）
+if ! pgrep -f "auto-update-backend-api-watcher.sh" >/dev/null 2>&1; then
+  nohup bash /workspace/auto-update-backend-api-watcher.sh > /workspace/logs/backend-autoupdate-watcher.log 2>&1 &
+  echo "  自动更新守护已启动"
+fi
+
 # 清理所有旧进程
 echo "[1/3] 清理旧进程..."
 pkill -f "node app.js" 2>/dev/null || true

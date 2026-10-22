@@ -103,7 +103,7 @@ async function ensureA3Sequential(CK3) {
       await waitForProcess('acct3-listen');
       console.log('  私人漫游已完成');
     } else {
-      await runAndWait('/tmp/acct3-listen-0822.js', '私人漫游');
+      await runAndWait('/workspace/acct3-listen-0822.js', '私人漫游');
     }
   } else {
     console.log('  ✅ 私人漫游30分钟已完成');

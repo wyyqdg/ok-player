@@ -6,11 +6,8 @@ const API_BASE = 'http://localhost:3000'
 const MAX_PLAY = 300
 const PLAYLIST_ID = 18215437692
 
-const SONG_IDS = [
-  3411978060, 3410495687, 3416067678, 3416067630, 3410763833, 3411974767,
-  3411973756, 3411975455, 3415827897, 3415826598, 3411993543, 3411974662,
-  3411993624, 3411994809, 3411994294, 3411978153, 3415826434
-]
+const ARTIST_ID = 98481840
+let SONG_IDS = []
 
 let roomId = ''
 let clientSeq = 1
@@ -128,14 +125,14 @@ async function submitPlayState(songId, sessionId, progress, cookie) {
   }
 }
 
-async function sendHeartbeat(songId, progress) {
+async function sendHeartbeat(songId, progress, cookie) {
   try {
     const res = await apiPost('/listentogether/heatbeat', {
       roomId: roomId,
       songId: songId,
       playStatus: 'PLAY',
       progress: progress,
-      cookie: COOKIE1,
+      cookie: cookie || COOKIE1,
     })
     return res && res.code === 200
   } catch {
@@ -174,13 +171,30 @@ async function getSongName(songId) {
 }
 
 async function createRoom() {
-  const res = await apiGet(`/listentogether/room/create?cookie=${encodeURIComponent(COOKIE1)}`)
-if (res.data?.type === 'ALREADY_IN_ROOM') {
+  let res = await apiGet(`/listentogether/room/create?refer=search_music&cookie=${encodeURIComponent(COOKIE1)}`)
+  if (res.data?.type === 'ALREADY_IN_ROOM') {
     const oldRoomId = res.data.roomInfo?.roomId
     if (oldRoomId) {
-      console.log('旧房间仍存在:', oldRoomId, '尝试关闭...')
+      // 每次运行都新开房间：先检查旧房间状态，无论是否有效都关闭后重建
+      const check = await apiGet(`/listentogether/room/check?roomId=${oldRoomId}&cookie=${encodeURIComponent(COOKIE1)}`)
+      console.log('旧房间状态:', check.data?.status || '未知', oldRoomId)
+      console.log('关闭旧房间:', oldRoomId)
       await apiGet(`/listentogether/end?roomId=${oldRoomId}&cookie=${encodeURIComponent(COOKIE1)}`)
-      await new Promise(r => setTimeout(r, 10000))
+      console.log('等待服务端清理旧房间(30s)...')
+      await new Promise(r => setTimeout(r, 30000))
+      // 服务端记忆清理有延迟，若返回同一房间ID则循环等待重建
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        res = await apiGet(`/listentogether/room/create?refer=search_music&cookie=${encodeURIComponent(COOKIE1)}`)
+        const newId = res.data?.roomInfo?.roomId
+        console.log(`重新建房(第${attempt}次):`, newId || res.data?.message || JSON.stringify(res.data).slice(0, 120))
+        if (newId && newId !== oldRoomId) break
+        if (attempt < 5) {
+          console.log('服务端未清理完毕，等待60s后重试...')
+          await new Promise(r => setTimeout(r, 60000))
+        } else {
+          throw new Error('旧房间记忆未清理，无法创建新房间')
+        }
+      }
     }
   }
   if (res.data?.roomInfo?.roomId) {
@@ -279,6 +293,22 @@ async function syncPlaylistToRoom() {
   }
 }
 
+async function fetchArtistSongs(artistId) {
+  const ids = []
+  let offset = 0
+  const limit = 100
+  while (true) {
+    try {
+      const res = await apiGet(`/artist/songs?id=${artistId}&limit=${limit}&offset=${offset}`)
+      const songs = res.songs || []
+      for (const s of songs) ids.push(s.id)
+      if (songs.length < limit) break
+      offset += limit
+    } catch { break }
+  }
+  return ids
+}
+
 async function run() {
   console.log('一起听 - 安全模式启动')
   console.log('安全策略: 会话检测 | 错误退避 | 人类行为模拟')
@@ -295,6 +325,15 @@ async function run() {
   }
   console.log('账号1: 正常')
   console.log('账号2: 正常')
+
+  console.log('获取大好人(artist=' + ARTIST_ID + ')全部歌曲...')
+  SONG_IDS = await fetchArtistSongs(ARTIST_ID)
+  console.log('共 ' + SONG_IDS.length + ' 首')
+  if (SONG_IDS.length === 0) {
+    console.log('获取歌曲失败，停止')
+    status.running = false
+    return
+  }
 
   try {
     const rid = await createRoom()
@@ -364,40 +403,52 @@ async function run() {
       const playStart = Date.now()
       let lastHeartbeat = 0
 
-      while (Date.now() - playStart < waitMs) {
+      // 安全：5% 概率提前跳过（听到 30%-70% 就切歌）
+      const skipEarly = Math.random() < 0.05
+      const skipAtMs = skipEarly ? Math.floor(waitMs * (0.3 + Math.random() * 0.4)) : waitMs
+
+      while (Date.now() - playStart < skipAtMs) {
         if (consecutiveErrors >= 5) break
         const elapsed = Date.now() - playStart
-        const remaining = waitMs - elapsed
+        const remaining = skipAtMs - elapsed
         const nextInterval = lastHeartbeat === 0 ? 3000 : 15000
         if (Date.now() - lastHeartbeat >= nextInterval) {
-          const hbOk = await sendHeartbeat(songId, elapsed)
-          if (hbOk) {
+          const hb1 = await sendHeartbeat(songId, elapsed, COOKIE1)
+          await new Promise(r => setTimeout(r, 500 + Math.floor(Math.random() * 1500)))
+          const hb2 = await sendHeartbeat(songId, elapsed, COOKIE2)
+          if (hb1 || hb2) {
             lastHeartbeat = Date.now()
-            if (process.env.HB_LOG) console.log(`  ↪ 心跳 OK @ ${Math.round(elapsed/1000)}s`)
+            if (process.env.HB_LOG) console.log(`  ↪ 心跳 a1=${hb1?'OK':'FAIL'} a2=${hb2?'OK':'FAIL'} @ ${Math.round(elapsed/1000)}s`)
           }
         }
         await new Promise(r => setTimeout(r, Math.min(5000, Math.max(2000, remaining))))
       }
 
-      const totalMs = Math.floor(waitMs * 1000)
+      const actualPlayMs = Date.now() - playStart
+      const totalMs = Math.floor(actualPlayMs)
       await submitPlayState(songId, sessionId, totalMs, COOKIE1)
       await submitPlayState(songId, sessionId, totalMs, COOKIE2)
 
-      const playedSec = Math.floor(waitMs / 1000)
+      // 安全：scrobble 时长为实际播放时长的 85%-100%，非每次都完整
+      const playRatio = 0.85 + Math.random() * 0.15
+      const playedSec = Math.floor((actualPlayMs / 1000) * playRatio)
       const s1 = await scrobbleSong(songId, COOKIE1, playedSec)
-      const s2 = await scrobbleSong(songId, COOKIE2, playedSec)
+      await new Promise(r => setTimeout(r, 1500 + Math.floor(Math.random() * 2500)))
+      const s2 = await scrobbleSong(songId, COOKIE2, playedSec + Math.floor(Math.random() * 4))
       if (s1 && s2) console.log(`  ↪ 双账号打卡成功 (${playedSec}s)`)
       else console.log(`  ↪ 打卡: 账号1=${s1?'OK':'FAIL'} 账号2=${s2?'OK':'FAIL'}`)
 
-      if (Math.random() < 0.12) {
-        const liked = await likeSong(songId, COOKIE1)
-        if (liked) console.log(`  ↪ 点赞`)
+      if (skipEarly) console.log(`  ↪ 提前切歌 (听了 ${Math.round(actualPlayMs/1000)}s)`)
+
+      // 安全：每 15-25 首休息 2-5 分钟，模拟真人停歇
+      if (totalPlayed % (15 + Math.floor(Math.random() * 10)) === 0) {
+        const restMs = (2 + Math.random() * 3) * 60000
+        console.log(`[${fmtTime()}] 休息 ${Math.round(restMs/60000)} 分钟...`)
+        await new Promise(r => setTimeout(r, restMs))
       }
 
-      if (Math.random() < 0.04) {
-        const commented = await addComment(songId, COOKIE1)
-        if (commented) console.log(`  ↪ 评论`)
-      }
+      // 安全：歌曲间随机间隔 2-8s
+      await new Promise(r => setTimeout(r, 2000 + Math.floor(Math.random() * 6000)))
 
       if (totalPlayed % 4 === 0) {
         console.log(`[${fmtTime()}] === 进度: ${totalPlayed}/${MAX_PLAY} 首 | 当前: ${status.currentSongName} ===`)

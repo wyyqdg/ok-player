@@ -214,12 +214,65 @@ async function joinRoom() {
   console.log('账号2加入房间成功')
 }
 
+let rebuilding = false
+async function rebuildRoom() {
+  if (rebuilding) return
+  rebuilding = true
+  try {
+    console.log(`[${fmtTime()}] 检测到房间已失效，按规则关闭旧房间并新建...`)
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      try { await apiGet(`/listentogether/end?roomId=${roomId}&cookie=${encodeURIComponent(COOKIE1)}`) } catch {}
+      const waitSec = 30 * attempt
+      console.log(`等待服务端清理旧房间(${waitSec}s，第${attempt}次)...`)
+      await new Promise(r => setTimeout(r, waitSec * 1000))
+      await createRoom()
+      // 校验房间真伪：end 后 create 可能返回同一已死房间ID（服务端记忆），用 room/check 判定
+      let valid = false
+      try {
+        const ck = await apiGet(`/listentogether/room/check?roomId=${roomId}&cookie=${encodeURIComponent(COOKIE1)}`)
+        const st = ck.data?.status
+        valid = ck.code === 200 && st && st !== 'EXPIRED'
+      } catch {}
+      if (valid) {
+        console.log('新房间校验通过:', roomId)
+        await new Promise(r => setTimeout(r, 3000 + Math.floor(Math.random() * 5000)))
+        await joinRoom()
+        await new Promise(r => setTimeout(r, 2000 + Math.floor(Math.random() * 3000)))
+        await syncPlaylistToRoom()
+        status.roomAlive = true
+        return
+      }
+      console.log(`第${attempt}次重建返回的房间无效(${roomId})，继续重试...`)
+    }
+    throw new Error('重建5次均未拿到有效房间')
+  } catch (e) {
+    console.log('房间重建失败:', e.message)
+  } finally {
+    rebuilding = false
+  }
+}
+
+let roomMissingCount = 0
 async function checkRoomStatus() {
   try {
     const res = await apiGet(`/listentogether/status?cookie=${encodeURIComponent(COOKIE1)}`)
-    if (res.code === 200 && res.data?.roomInfo?.roomUsers) {
-      status.roomUsers = res.data.roomInfo.roomUsers.map(function(u) { return { userId: u.userId, nickname: u.nickname } })
-      status.roomAlive = true
+    if (res.code === 200) {
+      const ri = res.data?.roomInfo
+      if (ri?.roomUsers) {
+        status.roomUsers = ri.roomUsers.map(function(u) { return { userId: u.userId, nickname: u.nickname } })
+        status.roomAlive = true
+        roomMissingCount = 0
+      } else {
+        roomMissingCount++
+        if (roomMissingCount === 1) console.log(`[${fmtTime()}] 服务端未查到房间(第1次，可能是传播延迟)`)
+        if (roomMissingCount === 1) status.roomAlive = false
+        // 连续两次(60s)确认失效才重建，防止单次误判
+        if (roomMissingCount >= 2 && !rebuilding) {
+          console.log(`[${fmtTime()}] 连续${roomMissingCount}次确认房间失效，触发重建`)
+          roomMissingCount = 0
+          await rebuildRoom()
+        }
+      }
     }
   } catch {
     status.roomAlive = false
@@ -431,7 +484,13 @@ async function run() {
 
       // 安全：scrobble 时长为实际播放时长的 85%-100%，非每次都完整
       const playRatio = 0.85 + Math.random() * 0.15
-      const playedSec = Math.floor((actualPlayMs / 1000) * playRatio)
+      let playedSec = Math.floor((actualPlayMs / 1000) * playRatio)
+      // 安全：时长封顶为歌曲实际时长（环境休眠会导致墙钟差值爆炸）
+      const durSec = await getSongDuration(songId)
+      if (durSec && playedSec > durSec) {
+        console.log(`  ↪ 时长异常(${playedSec}s > 歌曲时长${durSec}s，疑似休眠)，按歌曲时长修正`)
+        playedSec = Math.floor(durSec * playRatio)
+      }
       const s1 = await scrobbleSong(songId, COOKIE1, playedSec)
       await new Promise(r => setTimeout(r, 1500 + Math.floor(Math.random() * 2500)))
       const s2 = await scrobbleSong(songId, COOKIE2, playedSec + Math.floor(Math.random() * 4))
@@ -445,6 +504,13 @@ async function run() {
         const restMs = (2 + Math.random() * 3) * 60000
         console.log(`[${fmtTime()}] 休息 ${Math.round(restMs/60000)} 分钟...`)
         await new Promise(r => setTimeout(r, restMs))
+      }
+
+      // 达到单轮上限：结束房间并退出，等待下次启动新建房间
+      if (totalPlayed >= MAX_PLAY) {
+        console.log(`[${fmtTime()}] 已达单轮上限 ${MAX_PLAY} 首，结束房间退出`)
+        try { await apiGet(`/listentogether/end?roomId=${roomId}&cookie=${encodeURIComponent(COOKIE1)}`); console.log('房间已结束') } catch (e) { console.log('结束房间失败(忽略):', e.message) }
+        break
       }
 
       // 安全：歌曲间随机间隔 2-8s

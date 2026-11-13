@@ -60,6 +60,26 @@ function savePlayedIds(set) {
   } catch (e) { console.error('保存播放记录失败:', e.message) }
 }
 
+// ---- 今日播放计数（持久化，防止重启后突破每日上限） ----
+
+const DAILY_COUNT_FILE = path.join(__dirname, '.monkeycode', 'a3-daily-count.json')
+
+function loadDailyCount() {
+  try {
+    if (fs.existsSync(DAILY_COUNT_FILE)) {
+      return JSON.parse(fs.readFileSync(DAILY_COUNT_FILE, 'utf8'))
+    }
+  } catch {}
+  return { date: '', count: 0 }
+}
+
+function saveDailyCount(date, count) {
+  try {
+    fs.mkdirSync(path.dirname(DAILY_COUNT_FILE), { recursive: true })
+    fs.writeFileSync(DAILY_COUNT_FILE, JSON.stringify({ date, count }))
+  } catch (e) { console.error('保存今日计数失败:', e.message) }
+}
+
 async function fetchApiPlayedIds(playedIds) {
   // user/record type=0 (全部) + type=1 (最近一周)
   for (const type of [0, 1]) {
@@ -120,6 +140,13 @@ async function main() {
   let todayPlayed = 0
   let todayDate = fmtTime().split(' ')[0]
 
+  // 恢复今日计数（同一天内重启不重置）
+  const saved = loadDailyCount()
+  if (saved.date === todayDate && saved.count > 0) {
+    todayPlayed = saved.count
+    console.log(`[${fmtTime()}] 恢复今日计数: ${todayPlayed}/${MAX_DAILY}`)
+  }
+
   while (true) {
     if (consecutiveErrors >= 10) {
       console.log(`连续错误 ${consecutiveErrors} 次，退出`)
@@ -131,6 +158,7 @@ async function main() {
     if (nowDate !== todayDate) {
       todayDate = nowDate
       todayPlayed = 0
+      saveDailyCount(todayDate, todayPlayed)
       console.log(`[${fmtTime()}] 新的一天，重置计数`)
     }
 
@@ -157,6 +185,7 @@ async function main() {
 
       totalPlayed++
       todayPlayed++
+      saveDailyCount(todayDate, todayPlayed)
 
       // 安全：播放时长为歌曲时长的 80%-100%，非每次都完整
       const playRatio = 0.80 + Math.random() * 0.20

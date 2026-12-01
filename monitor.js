@@ -3,7 +3,8 @@ const http = require('http')
 
 const LOG_FILE = '/tmp/terminal_term_1785381984124_75.log'
 const API_BASE = 'http://localhost:3000'
-const COOKIE = 'MUSIC_U=REDACTED'
+const COOKIE = require('./accounts.js').accounts.find(account => account.id === 'account1')?.cookie
+if (!COOKIE) throw new Error('账号1 Cookie 未配置，请在被忽略的 accounts.js 中配置')
 const ROOM_ID = '0a2d032a419782125879fe7621027729_1785375567'
 
 let lastSize = 0

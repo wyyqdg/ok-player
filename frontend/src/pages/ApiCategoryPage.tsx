@@ -73,7 +73,7 @@ export default function ApiCategoryPage({
           <article aria-label={`接口详情: ${selectedApi.name}`}>
             <div className="api-detail-card">
               <div className="api-detail-header">
-                <span className="method-badge" aria-hidden="true">POST</span>
+            <span className="method-badge" aria-hidden="true">{selectedApi.method || 'POST'}</span>
                 <h1 className="api-detail-name" style={{ fontSize: 15, fontWeight: 600, margin: 0 }}>{selectedApi.name}</h1>
               </div>
               <p className="api-detail-desc">{selectedApi.comment}</p>

@@ -2,7 +2,8 @@ export interface ApiEntry {
   name: string
   path: string
   comment: string
-  params?: { name: string; type: string; default?: string; comment: string }[]
+  method?: 'GET' | 'POST'
+  params?: { name: string; type: string; default?: string; required?: boolean; comment: string }[]
 }
 
 export interface ApiCategory {
@@ -169,7 +170,7 @@ export const apiCategories: ApiCategory[] = [
       { name: 'playlist_import_name_task_create', path: '/playlist/import/name/task/create', comment: '创建导入歌单任务' },
       { name: 'playlist_import_task_status', path: '/playlist/import/task/status', comment: '导入歌单任务状态' },
       { name: 'pl_count', path: '/pl/count', comment: '歌单数量统计' },
-      { name: 'related_playlist', path: '/related/playlist', comment: '相关歌单推荐', params: [{ name: 'id', type: 'string', comment: '歌曲ID' }] },
+      { name: 'related_playlist', path: '/related/playlist', method: 'GET', comment: '相关歌单推荐', params: [{ name: 'id', type: 'string', required: true, comment: '歌曲ID' }] },
     ]
   },
   {
@@ -254,6 +255,7 @@ export const apiCategories: ApiCategory[] = [
       { name: 'mlog_music_rcmd', path: '/mlog/music/rcmd', comment: '音乐Mlog推荐' },
       { name: 'mlog_to_video', path: '/mlog/to/video', comment: 'Mlog转视频' },
       { name: 'mlog_url', path: '/mlog/url', comment: '获取Mlog地址' },
+      { name: 'mlog_mycollect', path: '/mlog/mycollect', comment: '我收藏的播客动态', params: [{ name: 'time', type: 'string', default: '-1', comment: '分页游标，下一页使用响应中的time' }, { name: 'limit', type: 'string', default: '30', comment: '数量' }, { name: 'type', type: 'string', default: '3', comment: 'Mlog类型，映射为mlogType' }] },
     ]
   },
   {
@@ -302,6 +304,7 @@ export const apiCategories: ApiCategory[] = [
       { name: 'recommend_songs', path: '/recommend/songs', comment: '每日推荐歌曲' },
       { name: 'recommend_resource', path: '/recommend/resource', comment: '每日推荐歌单' },
       { name: 'recommend_songs_dislike', path: '/recommend/songs/dislike', comment: '不推荐歌曲' },
+      { name: 'dislike_list', path: '/dislike/list', comment: '获取账号标记为不感兴趣的歌曲、歌手与播客ID' },
       { name: 'personalized', path: '/personalized', comment: '推荐歌单', params: [{ name: 'limit', type: 'string', default: '30', comment: '数量' }] },
       { name: 'personalized_mv', path: '/personalized/mv', comment: '推荐MV' },
       { name: 'personalized_newsong', path: '/personalized/newsong', comment: '推荐新歌' },
@@ -347,6 +350,7 @@ export const apiCategories: ApiCategory[] = [
       { name: 'dj_recommend', path: '/dj/recommend', comment: '推荐电台' },
       { name: 'dj_recommend_type', path: '/dj/recommend/type', comment: '分类推荐电台', params: [{ name: 'type', type: 'string', comment: '类型' }] },
       { name: 'dj_catelist', path: '/dj/catelist', comment: '电台分类' },
+      { name: 'dj_category_list', path: '/dj/category/list', comment: '新版播客分类及子分类' },
       { name: 'dj_hot', path: '/dj/hot', comment: '热门电台', params: [{ name: 'limit', type: 'string', default: '30', comment: '数量' }] },
       { name: 'dj_detail', path: '/dj/detail', comment: '电台详情', params: [{ name: 'rid', type: 'string', comment: '电台ID' }] },
       { name: 'dj_program', path: '/dj/program', comment: '电台节目', params: [{ name: 'rid', type: 'string', comment: '电台ID' }, { name: 'limit', type: 'string', default: '30', comment: '数量' }, { name: 'offset', type: 'string', default: '0', comment: '偏移' }] },
@@ -596,7 +600,8 @@ export const apiCategories: ApiCategory[] = [
       { name: 'device_kickoff', path: '/device/kickoff', comment: '踢出设备' },
       { name: 'decrypt', path: '/decrypt', comment: '解密' },
       { name: 'eapi_decrypt', path: '/eapi/decrypt', comment: 'EAPI解密' },
-      { name: 'register_xeapikey', path: '/register/xeapikey', comment: '注册XEApi Key' },
+      { name: 'register_neapikey', path: '/register/neapikey', method: 'GET', comment: '注册/刷新NEApi Key配置' },
+      { name: 'register_xeapikey', path: '/register/xeapikey', method: 'POST', comment: '注册XEApi Key' },
       { name: 'thinktank_audit_resource_detail', path: '/thinktank/audit/resource/detail', comment: '审核资源详情' },
       { name: 'thinktank_audit_resource_update', path: '/thinktank/audit/resource/update', comment: '更新审核资源' },
       { name: 'threshold_detail_get', path: '/threshold/detail/get', comment: '获取阈值' },

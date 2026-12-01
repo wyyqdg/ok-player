@@ -1,0 +1,16 @@
+backend-api/
+frontend/
+logs/
+.monkeycode-tmp-files/
+.monkeycode/*
+!.monkeycode/docs/
+accounts.js
+accounts.example.js
+.env
+.env.*
+get-cookie.js
+monitor.js
+musician-server.js
+tasks-account2.js
+tasks-account2-room.js
+yunbei-push-all.js

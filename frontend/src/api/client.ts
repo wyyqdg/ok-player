@@ -1,4 +1,5 @@
-const BASE_URL = '/api'
+export const BASE_URL = '/api'
+const TIMEOUT_MS = 30000
 
 const RATE_LIMIT = { maxTokens: 10, refillMs: 500, refillAmount: 1 }
 let tokens = RATE_LIMIT.maxTokens
@@ -15,7 +16,10 @@ function refillTokens() {
 async function acquireToken(): Promise<void> {
   while (true) {
     refillTokens()
-    if (tokens > 0) { tokens--; return }
+    if (tokens > 0) {
+      tokens--
+      return
+    }
     const waitMs = RATE_LIMIT.refillMs - (Date.now() - lastRefill) + 50
     await new Promise(r => setTimeout(r, Math.max(0, waitMs)))
   }
@@ -37,15 +41,20 @@ export interface ApiEndpoint {
   category: string
 }
 
-async function callApi(endpoint: string, params: Record<string, any> = {}, method: 'GET' | 'POST' = 'POST'): Promise<any> {
+async function callApi(
+  endpoint: string,
+  params: Record<string, any> = {},
+  method: 'GET' | 'POST' = 'POST',
+): Promise<any> {
   await acquireToken()
+  if (!endpoint.startsWith('/') || endpoint.startsWith('//')) {
+    return { status: 0, error: '接口路径格式错误' }
+  }
   const url = `${BASE_URL}${endpoint}`
-  const TIMEOUT_MS = 30000
-  
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS)
+
   try {
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS)
-    
     let response: Response
     if (method === 'GET') {
       const searchParams = new URLSearchParams()
@@ -55,7 +64,9 @@ async function callApi(endpoint: string, params: Record<string, any> = {}, metho
         }
       })
       const queryString = searchParams.toString()
-      response = await fetch(`${url}${queryString ? '?' + queryString : ''}`, { signal: controller.signal })
+      response = await fetch(`${url}${queryString ? `?${queryString}` : ''}`, {
+        signal: controller.signal,
+      })
     } else {
       response = await fetch(url, {
         method: 'POST',
@@ -64,16 +75,33 @@ async function callApi(endpoint: string, params: Record<string, any> = {}, metho
         signal: controller.signal,
       })
     }
-    
-    clearTimeout(timeoutId)
-    const data = await response.json()
+
+    let data: any
+    try {
+      data = await response.json()
+    } catch {
+      return {
+        status: response.status,
+        error: `响应不是有效 JSON (HTTP ${response.status})`,
+      }
+    }
+
+    if (!response.ok) {
+      return {
+        status: response.status,
+        data,
+        error: data?.message || data?.msg || `HTTP ${response.status}`,
+      }
+    }
     return { status: response.status, data }
-  } catch (error: any) {
-    if (error.name === 'AbortError') {
+  } catch (error: unknown) {
+    if (error instanceof Error && error.name === 'AbortError') {
       return { status: 0, error: '请求超时' }
     }
-    return { status: 0, error: error.message }
+    return { status: 0, error: error instanceof Error ? error.message : '网络请求失败' }
+  } finally {
+    clearTimeout(timeoutId)
   }
 }
 
-export { callApi, BASE_URL }
+export { callApi }

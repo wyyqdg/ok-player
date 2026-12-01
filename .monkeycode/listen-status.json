@@ -1,0 +1,22 @@
+{
+  "pid": 4313,
+  "running": true,
+  "status": "playing",
+  "artistId": 98481840,
+  "totalPlayed": 0,
+  "maxSongs": 300,
+  "progress": {
+    "account1": 10.512,
+    "account2": 17.016
+  },
+  "history": [],
+  "updatedAt": "2026-12-01T22:45:09.560Z",
+  "totalSongs": 100,
+  "roomId": "fee43b3e62c78152328120ae6f50b6c6_1796165084",
+  "members": [
+    9439891228,
+    17771993897
+  ],
+  "currentSongId": 3416067045,
+  "currentSongName": "不是柚子厨"
+}

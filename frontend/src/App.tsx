@@ -19,14 +19,17 @@ function App() {
   const [loading, setLoading] = useState(false)
   const [cookie, setCookie] = useState('')
 
-  const handleCallApi = async (api: ApiEntry, params: Record<string, any>) => {
+  const handleCallApi = async (api: ApiEntry, params: Record<string, string>) => {
     setLoading(true)
     setResponse(null)
     const fullParams = { ...params }
     if (cookie) fullParams.cookie = cookie
-    const result = await callApi(api.path, fullParams)
-    setResponse(result)
-    setLoading(false)
+    try {
+      const result = await callApi(api.path, fullParams, api.method || 'POST')
+      setResponse(result)
+    } finally {
+      setLoading(false)
+    }
   }
 
   const handleCategorySelect = (categoryId: string) => {

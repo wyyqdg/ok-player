@@ -863,15 +863,7 @@ async function doVipOnlyTasks() {
 
         // 浏览/访问类任务 — 直接访问页面URL触发完成
         else if (jumpUrl && jumpUrl.startsWith('http')) {
-          try {
-            var fetchRes = await fetch('/proxy/fetch-url?url=' + encodeURIComponent(jumpUrl) + '&cookie=' + encodeURIComponent(cookie))
-            var fetchData = await fetchRes.json()
-            if (fetchData.code === 200 || fetchData.status === 200) {
-              results.push('访问: ' + name); addLog('访问页面成功: ' + name, 'success')
-            } else {
-              addLog('访问页面: ' + name + ' - ' + (fetchData.message || ''), 'info')
-            }
-          } catch (e2) { addLog('访问页面失败: ' + name + ' - ' + e2.message, 'error') }
+          addLog('页面访问任务需要在官方客户端内完成: ' + name, 'info')
         }
 
         // 听歌任务 — listen-loop 已在处理，直接尝试领取

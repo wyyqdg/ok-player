@@ -1,0 +1,189 @@
+{
+  "totals": {
+    "account1": 911.164895,
+    "account2": 912.2928949999999
+  },
+  "completed": 2,
+  "reports": [
+    {
+      "createdAt": "2026-11-17T06:24:39.656Z",
+      "requestedSeconds": 900,
+      "startedAt": "2026-11-17T06:25:01.476Z",
+      "stoppedAt": "2026-11-17T06:32:24.067Z",
+      "roomId": "df10337b176b066ce1ffa094ed63420a_1794896682",
+      "members": [
+        9439891228,
+        17771993897
+      ],
+      "tracks": [
+        {
+          "songId": 3410765893,
+          "songName": "不再怕天黑",
+          "seconds": {
+            "account1": 306.216979,
+            "account2": 306.216979
+          },
+          "completed": true,
+          "scrobble": "accepted"
+        },
+        {
+          "songId": 3410765960,
+          "songName": "带光奔跑",
+          "seconds": {
+            "account1": 130.608979,
+            "account2": 131.712979
+          },
+          "completed": false,
+          "scrobble": "not-reported"
+        }
+      ],
+      "completedSongs": 1,
+      "seconds": {
+        "account1": 436.825958,
+        "account2": 437.92995799999994
+      },
+      "elapsedSeconds": 442.591,
+      "outcome": {
+        "status": "failed",
+        "message": "/listentogether/heatbeat: HTTP 502",
+        "details": {
+          "artistId": 98481840,
+          "maxSongs": 300,
+          "totalSongs": 100,
+          "totalPlayed": 1,
+          "playback": [
+            {
+              "songId": 3410765893,
+              "accounts": {
+                "account1": {
+                  "seconds": 306.216979,
+                  "completed": true
+                },
+                "account2": {
+                  "seconds": 306.216979,
+                  "completed": true
+                }
+              }
+            }
+          ],
+          "roomId": "df10337b176b066ce1ffa094ed63420a_1794896682",
+          "roomEnded": true
+        }
+      },
+      "previewsStopped": [
+        25705,
+        2845
+      ]
+    },
+    {
+      "createdAt": "2026-11-17T06:37:05.960Z",
+      "requestedSeconds": 464,
+      "startedAt": "2026-11-17T06:37:19.186Z",
+      "stoppedAt": "2026-11-17T06:45:03.414Z",
+      "roomId": "fd4c1448ed24884bfc383a768743ec47_1794897428",
+      "members": [
+        9439891228,
+        17771993897
+      ],
+      "tracks": [
+        {
+          "songId": 3415826612,
+          "songName": "茶凉透",
+          "seconds": {
+            "account1": 276.888979,
+            "account2": 276.888979
+          },
+          "completed": true,
+          "scrobble": "accepted"
+        },
+        {
+          "songId": 3410765893,
+          "songName": "不再怕天黑",
+          "seconds": {
+            "account1": 159.936979,
+            "account2": 159.960979
+          },
+          "completed": false,
+          "scrobble": "not-reported"
+        }
+      ],
+      "completedSongs": 1,
+      "seconds": {
+        "account1": 435.337958,
+        "account2": 435.337958
+      },
+      "elapsedSeconds": 464.228,
+      "outcome": {
+        "status": "failed",
+        "message": "一起听已取消",
+        "details": {
+          "artistId": 98481840,
+          "maxSongs": 300,
+          "totalSongs": 100,
+          "totalPlayed": 1,
+          "playback": [
+            {
+              "songId": 3415826612,
+              "accounts": {
+                "account1": {
+                  "seconds": 276.888979,
+                  "completed": true
+                },
+                "account2": {
+                  "seconds": 276.888979,
+                  "completed": true
+                }
+              }
+            }
+          ],
+          "roomId": "fd4c1448ed24884bfc383a768743ec47_1794897428",
+          "roomEnded": true
+        }
+      },
+      "previewsStopped": []
+    },
+    {
+      "createdAt": "2026-11-17T06:48:41.898Z",
+      "requestedSeconds": 35,
+      "startedAt": "2026-11-17T06:48:56.017Z",
+      "stoppedAt": "2026-11-17T06:49:31.243Z",
+      "roomId": "4da78d09130d95ac3bb7b4ba7200b102_1794898124",
+      "members": [
+        9439891228,
+        17771993897
+      ],
+      "tracks": [
+        {
+          "songId": 3410766102,
+          "songName": "身体替我记得想念",
+          "seconds": {
+            "account1": 37.512979,
+            "account2": 37.512979
+          },
+          "completed": false,
+          "scrobble": "not-reported"
+        }
+      ],
+      "completedSongs": 0,
+      "seconds": {
+        "account1": 36.024979,
+        "account2": 36.024979
+      },
+      "elapsedSeconds": 35.226,
+      "outcome": {
+        "status": "failed",
+        "message": "一起听已取消",
+        "details": {
+          "artistId": 98481840,
+          "maxSongs": 300,
+          "totalSongs": 100,
+          "totalPlayed": 0,
+          "playback": [],
+          "roomId": "4da78d09130d95ac3bb7b4ba7200b102_1794898124",
+          "roomEnded": true
+        }
+      },
+      "previewsStopped": []
+    }
+  ]
+}

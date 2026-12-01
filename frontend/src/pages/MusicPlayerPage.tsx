@@ -128,7 +128,7 @@ export default function MusicPlayerPage() {
         if (url) {
           songsWithUrls.push({ ...playSongs[i], url })
         }
-      } catch (e) {
+      } catch {
         // skip songs without URL
       }
       // Small delay between URL fetches to avoid rate limiting

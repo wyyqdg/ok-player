@@ -28,7 +28,7 @@ function ApiListItem({ api, onSelect }: ApiItemProps) {
       tabIndex={0}
       aria-label={`${api.name}, ${api.comment}, ${api.categoryName}`}
     >
-      <span className="method-badge" aria-hidden="true">POST</span>
+      <span className="method-badge" aria-hidden="true">{api.method || 'POST'}</span>
       <div className="api-name">{api.name}</div>
       <div className="api-desc">{api.comment}</div>
       <code className="api-path">{api.path}</code>

@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { callApi } from '../api/client'
-import { getAccountCookie, fetchAccounts, type StoredAccount } from '../api/accounts'
+import { fetchAccounts, type StoredAccount } from '../api/accounts'
 
 const SONG_IDS = [
   3411994905, 3411994809, 3411994496, 3411994294, 3411993624, 3411993543,
@@ -18,35 +17,37 @@ const SONG_IDS = [
   3410763782, 3410763749, 3410495687, 2706486524
 ]
 
-interface AccountStatus {
-  nickname: string
-  userId: number
-  cookie: string
-  playing: boolean
-  currentSongId: number
+interface ListenStatus {
+  running: boolean
+  stale: boolean
+  status: string
+  roomId: string | number
+  members: (string | number)[]
+  currentSongId: string | number
   currentSongName: string
-  roomIn: boolean
-  errors: number
-}
-
-interface RoomInfo {
-  roomId: string
-  users: { userId: number; nickname: string }[]
+  progress: { account1: number; account2: number }
+  totalPlayed: number
+  totalSongs: number
+  maxSongs: number
+  lastError: string
 }
 
 export default function DualMonitorPage() {
   const [accounts, setAccounts] = useState<StoredAccount[]>([])
-  const [status, setStatus] = useState<AccountStatus[]>([])
-  const [room, setRoom] = useState<RoomInfo | null>(null)
+  const [status, setStatus] = useState<ListenStatus | null>(null)
+  const [connectionError, setConnectionError] = useState('')
   const [log, setLog] = useState<string[]>([])
   const [polling, setPolling] = useState(false)
-  const [roomInput, setRoomInput] = useState('')
-  const [cookie1, setCookie1] = useState('')
-  const [cookie2, setCookie2] = useState('')
-  const [playingBoth, setPlayingBoth] = useState(false)
-  const [progress, setProgress] = useState<{ a1: number; a2: number }>({ a1: 0, a2: 0 })
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const logRef = useRef<string[]>([])
+  const pendingRef = useRef(false)
+  const requestRef = useRef<AbortController | null>(null)
+  const playingBoth = !connectionError && status?.running === true && !status.stale && status.status === 'playing'
+  const stateLabel = connectionError || (status
+    ? status.stale ? '数据已过期，播放状态未知'
+      : playingBoth ? '同步播放中'
+        : `未播放（${status.status}，${status.running ? '运行中' : '已停止'}）`
+    : '等待检测')
 
   const addLog = useCallback((msg: string) => {
     const ts = new Date().toLocaleTimeString('zh-CN', { hour12: false })
@@ -55,156 +56,48 @@ export default function DualMonitorPage() {
     setLog(logRef.current)
   }, [])
 
-  const getCookie = async (id: string) => {
-    try {
-      return await getAccountCookie(id)
-    } catch {
-      return ''
-    }
-  }
-
   // Get all accounts on mount
   useEffect(() => {
     fetchAccounts().then(setAccounts).catch(() => {})
   }, [])
 
-  // Check single account play status via heartbeat
-  const checkAccount = async (account: StoredAccount, idx: number): Promise<AccountStatus> => {
-    const cookie = await getCookie(account.id)
-    const result: AccountStatus = {
-      nickname: account.nickname || 'unknown',
-      userId: account.userId || 0,
-      cookie,
-      playing: false,
-      currentSongId: 0,
-      currentSongName: '',
-      roomIn: false,
-      errors: 0,
-    }
-
-    if (!cookie) {
-      result.errors = 1
-      return result
-    }
-
-    try {
-      // Check listen together status
-      const res = await callApi('/listentogether/status', { cookie }, 'GET')
-      if (res.data?.code === 200 && res.data?.data?.roomInfo) {
-        result.roomIn = true
-        const roomUsers = res.data.data.roomInfo.roomUsers || []
-        result.users = roomUsers
-        // Get playing song
-        const playlistRes = await callApi('/listentogether/sync/playlist/get', {
-          roomId: res.data.data.roomInfo.roomId, cookie,
-        })
-        const playlist = playlistRes.data?.data?.playlist?.displayList?.result || []
-        if (playlist.length > 0) {
-          result.currentSongId = playlist[0]
-          result.currentSongName = `songId ${playlist[0]}`
-        }
-      }
-    } catch (e: any) {
-      result.errors += 1
-      result.currentSongName = `ERR: ${e.message?.substring(0, 40) || 'api error'}`
-    }
-
-    return result
-  }
-
-  // Poll room via listen-loop status page
+  // All detection paths use the read-only playback status API.
   const checkListenLoop = useCallback(async () => {
+    if (pendingRef.current) return
+    pendingRef.current = true
+    const controller = new AbortController()
+    requestRef.current = controller
     try {
-      const res = await fetch('http://localhost:8001', { signal: AbortSignal.timeout(5000) })
-      const html = await res.text()
-      // Parse the status page
-      const songMatch = html.match(/class="song-name">([^<]+)/)
-      const progressMatch = html.match(/class="big">(\d+)/)
-      const roomMatch = html.match(/房间 ID[^<]*<[^>]*>([^<]+)/)
-      const userMatch = html.match(/房间用户[^<]*<[^>]*>\((\d+)\)/)
-
-      if (songMatch) {
-        const currentSong = songMatch[1]
-        const played = progressMatch ? parseInt(progressMatch[1]) : 0
-        setProgress({ a1: played, a2: played })
-
-        const roomId = roomMatch ? roomMatch[1] : 'unknown'
-        const userCount = userMatch ? parseInt(userMatch[1]) : 0
-
-        setRoom({ roomId, users: [] })
-
-        // Both accounts are in the room when user count >= 2
-        const bothPlaying = userCount >= 2 && played > 0
-        setPlayingBoth(bothPlaying)
-
-        if (bothPlaying) {
-          if (status.length === 0) {
-            addLog(`✅ 双账号同步播放中 - 房间 ${roomId} - ${currentSong}`)
-          }
-        } else {
-          addLog(`⚠️ 房间内用户数不足: ${userCount} - ${currentSong}`)
-        }
-
-        return bothPlaying
-      }
-    } catch (e) {
-      addLog('listen-loop 状态页不可达')
-      setPlayingBoth(false)
-      return false
+      const res = await fetch('/listen-status/api/status', {
+        cache: 'no-store',
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+      })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const data: ListenStatus = await res.json()
+      if (controller.signal.aborted) return
+      setStatus(data)
+      setConnectionError('')
+      const playing = data.running && !data.stale && data.status === 'playing'
+      addLog(`${playing ? '✅ 双账号同步播放中' : '⚠️ 未播放'} - ${data.stale ? '数据已过期' : data.status} - ${data.currentSongName || '无歌曲'} - ${data.progress.account1} / ${data.progress.account2} 秒 - 已完成 ${data.totalPlayed} 首${data.lastError ? ` - ERR: ${data.lastError}` : ''}`)
+    } catch {
+      if (controller.signal.aborted) return
+      setConnectionError('状态接口不可达，播放状态未知；保留上次数据')
+      addLog('ERR: listen-loop 状态接口不可达')
+    } finally {
+      if (requestRef.current === controller) requestRef.current = null
+      pendingRef.current = false
     }
-    return false
-  }, [status, addLog])
-
-  // Dual account detection - checks room status via both accounts
-  const checkDualStatus = useCallback(async () => {
-    if (accounts.length < 2) {
-      // Fallback to listen-loop status page
-      await checkListenLoop()
-      return
-    }
-
-    const a1 = accounts[0]
-    const a2 = accounts[1]
-
-    const [s1, s2] = await Promise.all([
-      checkAccount(a1, 0),
-      checkAccount(a2, 1),
-    ])
-
-    setStatus([s1, s2])
-
-    const bothPlaying = s1.roomIn && s2.roomIn
-    setPlayingBoth(bothPlaying)
-
-    if (bothPlaying) {
-      addLog(`✅ 双账号都在房间 - ${s1.nickname} + ${s2.nickname} - ${s1.currentSongName}`)
-    } else {
-      const details = []
-      details.push(`${s1.nickname}: ${s1.roomIn ? '在房间' : '不在房间'}`)
-      details.push(`${s2.nickname}: ${s2.roomIn ? '在房间' : '不在房间'}`)
-      if (s1.errors) details.push(`${s1.nickname}: ${s1.errors}个错误`)
-      if (s2.errors) details.push(`${s2.nickname}: ${s2.errors}个错误`)
-      addLog(`⚠️ 未同步 - ${details.join(' | ')}`)
-    }
-  }, [accounts, checkListenLoop, addLog])
+  }, [addLog])
 
   // Start polling
   const startPolling = useCallback(async () => {
-    if (polling) return
+    if (timerRef.current) return
     setPolling(true)
     addLog('--- 开始实时检测 ---')
 
-    // Check listen-loop status page first
+    timerRef.current = setInterval(checkListenLoop, 15000)
     await checkListenLoop()
-
-    timerRef.current = setInterval(async () => {
-      if (accounts.length >= 2) {
-        await checkDualStatus()
-      } else {
-        await checkListenLoop()
-      }
-    }, 15000)
-  }, [polling, checkListenLoop, checkDualStatus, addLog, accounts])
+  }, [checkListenLoop, addLog])
 
   const stopPolling = useCallback(() => {
     setPolling(false)
@@ -212,99 +105,78 @@ export default function DualMonitorPage() {
       clearInterval(timerRef.current)
       timerRef.current = null
     }
+    requestRef.current?.abort()
     addLog('--- 停止检测 ---')
   }, [addLog])
 
   useEffect(() => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current)
+      requestRef.current?.abort()
     }
   }, [])
-
-  // Set cookies from account storage
-  const loadCookies = async () => {
-    if (accounts.length >= 1) {
-      const c1 = await getCookie(accounts[0].id)
-      setCookie1(c1)
-    }
-    if (accounts.length >= 2) {
-      const c2 = await getCookie(accounts[1].id)
-      setCookie2(c2)
-    }
-  }
-
-  useEffect(() => {
-    if (accounts.length > 0) loadCookies()
-  }, [accounts])
 
   return (
     <div style={{ padding: 20, maxWidth: 1000, margin: '0 auto' }}>
       <h2 style={{ fontSize: 22, fontWeight: 600, margin: '0 0 4px', display: 'flex', alignItems: 'center', gap: 10 }}>
         双账号播放检测
-        {playingBoth && <span style={{ fontSize: 14, background: '#238636', color: '#fff', padding: '2px 10px', borderRadius: 12 }}>✅ 同步播放中</span>}
-        {!playingBoth && polling && <span style={{ fontSize: 14, background: '#d29922', color: '#fff', padding: '2px 10px', borderRadius: 12 }}>⏳ 检测中...</span>}
+        <span role="status" style={{ fontSize: 14, background: playingBoth ? '#238636' : '#76520d', color: '#fff', padding: '2px 10px', borderRadius: 12 }}>{stateLabel}</span>
       </h2>
       <p style={{ color: '#666', fontSize: 13, margin: '0 0 20px' }}>实时监测两个账号是否都在房间里同步播放音乐</p>
 
       {/* Progress bars */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
-        <div style={{ background: '#fff', border: '1px solid #e5e5e5', borderRadius: 8, padding: 16 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-            <span style={{ fontWeight: 600, fontSize: 14 }}>账号1 - {accounts[0]?.name || '未加载'}</span>
-            <span style={{ fontSize: 13, color: progress.a1 > 0 ? '#238636' : '#f85149' }}>
-              {progress.a1 > 0 ? `🎵 ${progress.a1}/300` : '⏹ 未播放'}
-            </span>
+        {(['account1', 'account2'] as const).map((key, i) => (
+          <div key={key} style={{ background: '#fff', border: '1px solid #e5e5e5', borderRadius: 8, padding: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+              <span style={{ fontWeight: 600, fontSize: 14 }}>账号{i + 1} - {accounts.find(account => String(account.uid) === String(status?.members[i]))?.nickname || status?.members[i] || '未加载'}</span>
+              <span style={{ fontSize: 13, color: playingBoth ? '#238636' : '#666' }}>
+                {playingBoth ? '🎵 播放中' : '⏹ 未确认播放'} · {status?.progress[key] ?? 0} 秒
+              </span>
+            </div>
+            <div style={{ fontSize: 13, marginBottom: 8, overflowWrap: 'anywhere' }}>
+              {playingBoth ? '当前歌曲' : '最近歌曲'}：{status?.currentSongName || '无'}<br />
+              已完成 {status?.totalPlayed ?? 0} 首 / 上限 {status?.maxSongs || '—'} 首
+            </div>
+            <div role="progressbar" aria-label={`账号${i + 1}完成首数`} aria-valuemin={0}
+              aria-valuemax={status?.maxSongs || 300} aria-valuenow={status?.totalPlayed ?? 0}
+              aria-valuetext={`已完成 ${status?.totalPlayed ?? 0} 首，上限 ${status?.maxSongs || '未知'} 首`}
+              style={{ height: 8, background: '#e5e5e5', borderRadius: 4, overflow: 'hidden' }}>
+              <div style={{
+                height: '100%', width: `${status?.maxSongs ? Math.min((status.totalPlayed / status.maxSongs) * 100, 100) : 0}%`,
+                background: '#238636', transition: 'width 1s ease',
+              }} />
+            </div>
           </div>
-          <div style={{ height: 8, background: '#e5e5e5', borderRadius: 4, overflow: 'hidden' }}>
-            <div style={{
-              height: '100%', width: `${Math.min((progress.a1 / 300) * 100, 100)}%`,
-              background: progress.a1 > 0 ? '#238636' : '#e5e5e5',
-              transition: 'width 1s ease',
-            }} />
-          </div>
-        </div>
-        <div style={{ background: '#fff', border: '1px solid #e5e5e5', borderRadius: 8, padding: 16 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-            <span style={{ fontWeight: 600, fontSize: 14 }}>账号2 - {accounts[1]?.name || '未加载'}</span>
-            <span style={{ fontSize: 13, color: progress.a2 > 0 ? '#238636' : '#f85149' }}>
-              {progress.a2 > 0 ? `🎵 ${progress.a2}/300` : '⏹ 未播放'}
-            </span>
-          </div>
-          <div style={{ height: 8, background: '#e5e5e5', borderRadius: 4, overflow: 'hidden' }}>
-            <div style={{
-              height: '100%', width: `${Math.min((progress.a2 / 300) * 100, 100)}%`,
-              background: progress.a2 > 0 ? '#238636' : '#e5e5e5',
-              transition: 'width 1s ease',
-            }} />
-          </div>
-        </div>
+        ))}
       </div>
 
       {/* Room info */}
-      {room && (
+      {status && (
         <div style={{ background: '#fff', border: '1px solid #e5e5e5', borderRadius: 8, padding: 14, marginBottom: 12, fontSize: 13 }}>
-          <strong>房间:</strong> <code style={{ background: '#f8f9fa', padding: '2px 6px', borderRadius: 4 }}>{room.roomId}</code>
-          {room.users.length > 0 && <span style={{ marginLeft: 12 }}>用户: {room.users.map(u => u.nickname).join(', ')}</span>}
+          <strong>房间:</strong> <code style={{ background: '#f8f9fa', padding: '2px 6px', borderRadius: 4 }}>{status.roomId || '无'}</code>
+          <span style={{ marginLeft: 12 }}>用户({status.members.length}): {status.members.join(', ') || '无'}</span>
+          <span style={{ marginLeft: 12 }}>歌单共 {status.totalSongs} 首</span>
         </div>
       )}
 
       {/* Account detail status */}
-      {status.length > 0 && (
+      {status && (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
-          {status.map((s, i) => (
+          {(['account1', 'account2'] as const).map((key, i) => (
             <div key={i} style={{
-              background: s.roomIn ? '#f0f9e8' : '#fff5f5',
-              border: `1px solid ${s.roomIn ? '#238636' : '#f85149'}`,
+              background: playingBoth ? '#f0f9e8' : '#fff5f5',
+              border: `1px solid ${playingBoth ? '#238636' : '#f85149'}`,
               borderRadius: 8, padding: 14,
             }}>
               <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 6 }}>
-                {s.nickname} ({s.userId})
+                账号{i + 1} ({status.members[i] ?? '未知成员'})
               </div>
               <div style={{ fontSize: 12, color: '#666', lineHeight: 1.8 }}>
-                在房间: {s.roomIn ? '✅' : '❌'}<br />
-                当前歌曲: {s.currentSongName || '无'}<br />
-                错误数: {s.errors}<br />
-                Cookie: {s.cookie ? '✅' : '❌'}
+                播放状态: {stateLabel}<br />
+                歌曲: {status.currentSongName || '无'} ({status.currentSongId || '无 ID'})<br />
+                播放进度: {status.progress[key]} 秒；已完成 {status.totalPlayed} 首<br />
+                最近错误: {status.lastError || '无'}
               </div>
             </div>
           ))}
@@ -330,7 +202,7 @@ export default function DualMonitorPage() {
           停止检测
         </button>
         <button
-          onClick={checkDualStatus}
+          onClick={checkListenLoop}
           disabled={polling}
           className="btn"
           style={{ padding: '10px 20px', fontSize: 14 }}
@@ -340,7 +212,7 @@ export default function DualMonitorPage() {
       </div>
 
       {/* Log */}
-      <div style={{
+      <div role="log" aria-label="播放检测日志" style={{
         background: '#1e1e1e', color: '#d4d4d4', borderRadius: 8,
         padding: 14, maxHeight: 400, overflowY: 'auto', fontSize: 12, lineHeight: 1.8,
         fontFamily: 'monospace',
@@ -356,13 +228,13 @@ export default function DualMonitorPage() {
       {/* Song list reference */}
       <details style={{ marginTop: 16 }}>
         <summary style={{ cursor: 'pointer', fontSize: 13, color: '#666' }}>
-          大好人歌单 ({SONG_IDS.length}首) - 点击展开
+          大好人歌单参考 ({SONG_IDS.length}首，非实时列表) - 点击展开
         </summary>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '10px 0', fontSize: 11 }}>
           {SONG_IDS.map((id, i) => (
             <span key={i} style={{
               background: '#f8f9fa', border: '1px solid #e5e5e5', borderRadius: 4, padding: '3px 8px',
-              color: progress.a1 > i ? '#238636' : '#666',
+              color: '#666',
             }}>#{i + 1} {id}</span>
           ))}
         </div>

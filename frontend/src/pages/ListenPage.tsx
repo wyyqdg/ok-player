@@ -150,20 +150,15 @@ export default function ListenPage() {
   }
 
   const playSong = async (song: Song, songList?: Song[], index?: number) => {
-    if (songList) {
-      setQueue(songList)
-      setCurrentIndex(index ?? 0)
-    } else {
-      setQueue([song])
-      setCurrentIndex(0)
-    }
+    if (songList) setQueue(songList)
+    if (index !== undefined) setCurrentIndex(index)
 
     try {
       const url = await getSongUrl(song.id)
       if (url && audioRef.current) {
         audioRef.current.src = url
         audioRef.current.volume = volume
-        audioRef.current.play()
+        await audioRef.current.play()
         setIsPlaying(true)
         setActiveTab('player')
       }
@@ -179,14 +174,18 @@ export default function ListenPage() {
     await playSong(songs[0], songs, 0)
   }
 
-  const togglePlay = () => {
+  const togglePlay = async () => {
     if (!audioRef.current) return
     if (isPlaying) {
       audioRef.current.pause()
       setIsPlaying(false)
     } else {
-      audioRef.current.play()
-      setIsPlaying(true)
+      try {
+        await audioRef.current.play()
+        setIsPlaying(true)
+      } catch {
+        setIsPlaying(false)
+      }
     }
   }
 
@@ -201,14 +200,14 @@ export default function ListenPage() {
       nextIndex = (currentIndex + 1) % queue.length
     }
     setCurrentIndex(nextIndex)
-    playSong(queue[nextIndex])
-  }, [queue, currentIndex, playMode])
+    playSong(queue[nextIndex], queue, nextIndex)
+  }, [queue, currentIndex, playMode, playSong])
 
   const playPrev = () => {
     if (queue.length === 0) return
     const prevIndex = currentIndex > 0 ? currentIndex - 1 : queue.length - 1
     setCurrentIndex(prevIndex)
-    playSong(queue[prevIndex])
+    playSong(queue[prevIndex], queue, prevIndex)
   }
 
   // Audio events
@@ -608,7 +607,7 @@ export default function ListenPage() {
                     <div
                       key={`${song.id}-${idx}`}
                       className={`queue-item ${idx === currentIndex ? 'active' : ''}`}
-                      onClick={() => { setCurrentIndex(idx); playSong(song) }}
+                      onClick={() => playSong(song, queue, idx)}
                     >
                       <span className="queue-num">{idx + 1}</span>
                       <span className="queue-name">{song.name}</span>

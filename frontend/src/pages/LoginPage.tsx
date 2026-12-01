@@ -14,7 +14,7 @@ type LoginMethod = 'phone' | 'email' | 'qrcode' | 'captcha' | 'guest'
 
 const ACTIVE_KEY = 'netease_active_account'
 
-export default function LoginPage({ cookie, setCookie }: LoginPageProps) {
+export default function LoginPage({ setCookie }: LoginPageProps) {
   const [method, setMethod] = useState<LoginMethod>('captcha')
   const [phone, setPhone] = useState('')
   const [email, setEmail] = useState('')
@@ -35,22 +35,12 @@ export default function LoginPage({ cookie, setCookie }: LoginPageProps) {
   const [qrStatus, setQrStatus] = useState('')
   const qrTimerRef = useRef<number | null>(null)
   const captchaTimerRef = useRef<number | null>(null)
-  const migratedRef = useRef(false)
-
 useEffect(() => {
     (async () => {
       try {
         const accs = await fetchAccounts()
         setAccounts(accs)
         if (accs.length > 0) setActiveAccountId(accs[0].id)
-        // send accounts to port 8001 for cookie access
-        try {
-          await fetch('http://localhost:8001/api/accounts', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(accs),
-          })
-        } catch {}
       } catch { /* ignore */ }
     })()
   }, [])
@@ -87,7 +77,7 @@ useEffect(() => {
           synced++
         } catch { /* skip duplicates */ }
       }
-      showMsg('success', `已同步 ${synced} 个账号到后端`)
+      showMsg('success', `已导入 ${synced} 个本地账号`)
       localStorage.removeItem('netease_accounts')
       const accs = await fetchAccounts()
       setAccounts(accs)
@@ -779,15 +769,6 @@ useEffect(() => {
       )}
 
       {/* Current Cookie */}
-      {cookie && (
-        <section className="player-card" aria-label="当前 Cookie">
-          <h2 className="param-label" style={{ fontSize: 14 }}>当前 Cookie</h2>
-          <div style={{ background: '#f8f9fa', borderRadius: 8, padding: 10, wordBreak: 'break-all', fontSize: 11, color: '#666', maxHeight: 80, overflow: 'auto' }}>
-            {cookie}
-          </div>
-        </section>
-      )}
-
       <style>{`
         .modal-overlay {
           position: fixed; top: 0; left: 0; right: 0; bottom: 0;

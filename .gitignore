@@ -3,3 +3,14 @@ dist/
 *.log
 .DS_Store
 accounts.js
+.env
+.env.*
+!.env.example
+*.pid
+/logs/
+/.monkeycode/runtime/
+/.monkeycode/daily-state.json
+/.monkeycode/*-worker.json
+/.monkeycode/auto-stop.json
+/.monkeycode/*.tmp
+/.monkeycode-tmp-files/

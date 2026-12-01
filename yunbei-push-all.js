@@ -1,7 +1,9 @@
 const http = require('http');
 
-const COOKIE1 = 'MUSIC_U=REDACTED';
-const COOKIE2 = 'MUSIC_U=REDACTED';
+const { accounts } = require('./accounts.js')
+const COOKIE1 = accounts.find(account => account.id === 'account1')?.cookie
+const COOKIE2 = accounts.find(account => account.id === 'account2')?.cookie
+if (!COOKIE1 || !COOKIE2) throw new Error('账号1/2 Cookie 未配置，请在被忽略的 accounts.js 中配置')
 
 const API = 'http://localhost:3000';
 
@@ -25,26 +27,39 @@ function fmtTime() {
   return new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
 }
 
-function get(url) {
+function get(path, cookie) {
+  const url = new URL(path, API)
+  if (cookie) url.searchParams.set('cookie', cookie)
   return new Promise((resolve, reject) => {
-    const t = setTimeout(() => { reject('timeout'); clearTimeout(t); }, 15000);
-    http.get(url, res => {
+    const req = http.get(url, res => {
       let d = '';
       res.on('data', c => d += c);
-      res.on('end', () => { clearTimeout(t); resolve(d); });
-    }).on('error', e => { clearTimeout(t); reject(e.message); });
+      res.on('end', () => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          reject(new Error(`HTTP ${res.statusCode}`));
+          return;
+        }
+        resolve(d);
+      });
+    });
+    const t = setTimeout(() => req.destroy(new Error('timeout')), 15000);
+    req.on('close', () => clearTimeout(t));
+    req.on('error', reject);
   });
 }
 
 function getBalance(ck) {
-  return get(`${API}/yunbei/info?cookie=` + encodeURIComponent(ck))
+  return get('/yunbei/info', ck)
     .then(r => JSON.parse(r))
-    .then(d => d.userPoint.balance)
-    .catch(() => -1);
+    .then(d => {
+      const balance = Number(d.data?.userPoint?.balance)
+      if (d.code !== 200 || !Number.isFinite(balance) || balance < 0) throw new Error('云贝余额响应无效')
+      return balance
+    });
 }
 
 function rcmdSong(ck, songId) {
-  return get(`${API}/yunbei/rcmd/song?id=${songId}&reason=大好人&yunbeiNum=10&cookie=` + encodeURIComponent(ck))
+  return get(`/yunbei/rcmd/song?id=${songId}&reason=${encodeURIComponent('大好人')}&yunbeiNum=10`, ck)
     .then(r => JSON.parse(r))
     .then(d => d);
 }
@@ -52,6 +67,7 @@ function rcmdSong(ck, songId) {
 async function doAccount(name, ck) {
   console.log(`\n=== ${name} ===`);
   let balance = await getBalance(ck);
+  if (balance === null || balance === undefined) throw new Error('无法确认云贝余额，停止推歌以避免超额扣费')
   console.log(`[${fmtTime()}] 云贝余额: ${balance}`);
 
   if (balance <= 0) {

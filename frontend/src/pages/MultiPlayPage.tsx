@@ -2,12 +2,13 @@ import { useState, useRef, useCallback } from 'react'
 import { callApi } from '../api/client'
 
 interface Account {
+  id: string
   phone?: string
   email?: string
-  password: string
   cookie: string
   nickname?: string
-  avatarUrl?: string
+  avatar?: string
+  uid: number
 }
 
 interface Song {
@@ -68,7 +69,7 @@ export default function MultiPlayPage() {
   const [shuffleArtistSongs, setShuffleArtistSongs] = useState(true)
   const stopRef = useRef(false)
 
-  const getAccountKey = (acc: Account) => acc.phone || acc.email || ''
+  const getAccountKey = (acc: Account) => acc.id
 
   const toggleAccount = (key: string) => {
     setSelectedAccounts(prev =>
@@ -207,9 +208,10 @@ export default function MultiPlayPage() {
     const threadTasks: ThreadTask[] = []
     selectedAccs.forEach(acc => {
       for (let t = 0; t < actualThreadsPerAccount; t++) {
-        const songsPerThread = Math.floor(songs.length / (selectedAccs.length * actualThreadsPerAccount))
-        const startIdx = (selectedAccs.indexOf(acc) * actualThreadsPerAccount + t) * songsPerThread
-        const endIdx = startIdx + songsPerThread
+        const threadIndex = selectedAccs.indexOf(acc) * actualThreadsPerAccount + t
+        const totalThreads = selectedAccs.length * actualThreadsPerAccount
+        const startIdx = Math.floor((threadIndex * songs.length) / totalThreads)
+        const endIdx = Math.floor(((threadIndex + 1) * songs.length) / totalThreads)
         const threadSongs = songs.slice(startIdx, endIdx)
         if (threadSongs.length === 0) return
 
@@ -377,8 +379,8 @@ export default function MultiPlayPage() {
                             aria-label={`选择账号 ${acc.nickname || key}`}
                           />
                           <label className="form-check-label">
-                            {acc.avatarUrl && (
-                              <img src={acc.avatarUrl} alt="" className="account-avatar me-2" />
+                            {acc.avatar && (
+                              <img src={acc.avatar} alt="" className="account-avatar me-2" />
                             )}
                             <span className="account-name">{acc.nickname || key}</span>
                             <span className="account-id text-muted ms-1">({key})</span>

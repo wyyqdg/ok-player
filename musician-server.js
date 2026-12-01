@@ -7,17 +7,54 @@ const API_BASE = 'http://localhost:3000'
 const PORT = 8002
 
 const PAGE = fs.readFileSync(path.join(__dirname, 'musician-page.html'), 'utf-8')
+const MAX_BODY_BYTES = 16 * 1024
+
+function sendJson(res, status, payload) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
+  res.end(JSON.stringify(payload))
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = ''
+    let settled = false
+    req.on('data', chunk => {
+      if (settled) return
+      body += chunk
+      if (Buffer.byteLength(body) > MAX_BODY_BYTES) {
+        settled = true
+        reject(Object.assign(new Error('request body too large'), { statusCode: 413 }))
+        req.resume()
+      }
+    })
+    req.on('end', () => {
+      if (settled) return
+      settled = true
+      try { resolve(JSON.parse(body)) }
+      catch { reject(Object.assign(new Error('invalid JSON body'), { statusCode: 400 })) }
+    })
+    req.on('error', error => {
+      if (!settled) reject(error)
+    })
+  })
+}
 
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'))
 
-    res.setHeader('Access-Control-Allow-Origin', '*')
+    const allowedOrigin = process.env.MUSICIAN_ALLOWED_ORIGIN
+    const origin = req.headers.origin
+    if (origin && (!allowedOrigin || origin !== allowedOrigin)) {
+      sendJson(res, 403, { code: 403, message: 'origin not allowed' })
+      return
+    }
+    if (origin) res.setHeader('Access-Control-Allow-Origin', origin)
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
 
     if (req.method === 'OPTIONS') {
-      res.writeHead(200)
+      res.writeHead(204)
       res.end()
       return
     }
@@ -55,42 +92,54 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/proxy/fetch-url') {
-      const targetUrl = url.searchParams.get('url') || ''
-      const ck = url.searchParams.get('cookie') || ''
-      try {
-        const r = await fetch(targetUrl, { headers: { 'Cookie': ck, 'User-Agent': 'Mozilla/5.0' } })
-        const body = await r.text()
-        res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ code: r.status, status: r.status, body: body.substring(0, 200) }))
-      } catch (e) {
-        res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ code: 500, message: e.message }))
-      }
+      sendJson(res, 410, { code: 410, message: 'arbitrary URL proxy is disabled' })
       return
     }
 
     if (url.pathname.startsWith('/proxy/')) {
-      const targetPath = url.pathname.slice(6) + (url.search || '')
-      const targetUrl = API_BASE + targetPath
+      if (req.method !== 'GET' && req.method !== 'POST') {
+        sendJson(res, 405, { code: 405, message: 'method not allowed' })
+        return
+      }
+      const route = url.pathname.slice(7)
+      if (!/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(route)) {
+        sendJson(res, 400, { code: 400, message: 'invalid API path' })
+        return
+      }
+      const targetUrl = new URL(`/${route}`, API_BASE)
+      for (const [key, value] of url.searchParams) {
+        targetUrl.searchParams.append(key, value)
+      }
+      const requestBody = req.method === 'POST' ? await readJsonBody(req) : undefined
       const r = await fetch(targetUrl, {
         method: req.method,
         headers: { 'Content-Type': 'application/json' },
-        ...(req.method === 'POST' ? { body: JSON.stringify(req.body) } : {}),
+        ...(req.method === 'POST' ? { body: JSON.stringify(requestBody) } : {}),
       })
-      const body = await r.text()
+      const responseBody = await r.text()
       res.writeHead(r.status, { 'Content-Type': 'application/json; charset=utf-8' })
-      res.end(body)
+      res.end(responseBody)
       return
     }
 
     if (url.pathname === '/proxy-post') {
-      let body = ''
-      await new Promise(function(resolve) {
-        req.on('data', function(c) { body += c })
-        req.on('end', resolve)
-      })
-      const params = JSON.parse(body)
-      const targetUrl = API_BASE + params.url + '?' + new URLSearchParams(params.query || {})
+      if (req.method !== 'POST') {
+        sendJson(res, 405, { code: 405, message: 'method not allowed' })
+        return
+      }
+      const params = await readJsonBody(req)
+      if (typeof params.url !== 'string' || !/^\/(?!\/)[a-zA-Z0-9_/-]+$/.test(params.url)) {
+        sendJson(res, 400, { code: 400, message: 'invalid API path' })
+        return
+      }
+      if (params.query !== undefined && (!params.query || typeof params.query !== 'object' || Array.isArray(params.query))) {
+        sendJson(res, 400, { code: 400, message: 'invalid API query' })
+        return
+      }
+      const targetUrl = new URL(params.url, API_BASE)
+      for (const [key, value] of Object.entries(params.query || {})) {
+        if (value !== undefined && value !== null) targetUrl.searchParams.set(key, String(value))
+      }
       const r = await fetch(targetUrl, { method: 'POST' })
       const data = await r.text()
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -102,13 +151,12 @@ const server = http.createServer(async (req, res) => {
     res.end(PAGE)
   } catch (e) {
     console.error('Server error:', e.message)
-    if (!res.headersSent) {
-      res.writeHead(500, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ code: 500, message: e.message }))
+    if (!res.headersSent && !res.destroyed) {
+      sendJson(res, e.statusCode || 500, { code: e.statusCode || 500, message: e.statusCode ? e.message : 'internal server error' })
     }
   }
 })
 
-server.listen(PORT, function() {
+server.listen(PORT, '127.0.0.1', function() {
   console.log('音乐人任务页面: http://localhost:' + PORT)
 })

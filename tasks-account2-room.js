@@ -2,7 +2,8 @@ const http = require('http')
 
 const API_BASE = 'http://localhost:3000'
 const ROOM_ID = 'a874e29a6ca8abcf6c5aa2783afe6302_1785400247'
-const COOKIE2 = 'MUSIC_U=REDACTED'
+const COOKIE2 = require('./accounts.js').accounts.find(account => account.id === 'account2')?.cookie
+if (!COOKIE2) throw new Error('账号2 Cookie 未配置，请在被忽略的 accounts.js 中配置')
 
 const SONG_IDS = [
   3411994905, 3411994809, 3411994496, 3411994294, 3411993624, 3411993543,
@@ -23,45 +24,49 @@ const SONG_IDS = [
 let clientSeq = 1
 let totalPlayed = 0
 const MAX_PLAY = 300
-const ck = encodeURIComponent(COOKIE2)
-
 function apiGet(path) {
   return new Promise((resolve, reject) => {
-    const ac = new AbortController()
-    const timer = setTimeout(() => { ac.abort(); reject(new Error('timeout')) }, 15000)
-    http.get(`${API_BASE}${path}`, { signal: ac.signal }, res => {
+    const url = new URL(path, API_BASE)
+    url.searchParams.set('cookie', COOKIE2)
+    const req = http.get(url, res => {
       let data = ''
       res.on('data', c => data += c)
       res.on('end', () => {
         clearTimeout(timer)
-        try { resolve(JSON.parse(data)) }
-        catch { reject(new Error('parse failed')) }
+        try {
+          const parsed = JSON.parse(data)
+          if (res.statusCode < 200 || res.statusCode >= 300) throw new Error(`HTTP ${res.statusCode}`)
+          resolve(parsed)
+        }
+        catch (error) { reject(error) }
       })
-    }).on('error', e => { clearTimeout(timer); reject(e) })
+    })
+    const timer = setTimeout(() => req.destroy(new Error('timeout')), 15000)
+    req.on('error', e => { clearTimeout(timer); reject(e) })
   })
 }
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)) }
-
 async function getSongDuration(songId) {
   try {
-    const res = await apiGet(`/song/detail?ids=${songId}`)
+    const res = await apiGet(`/song/detail?ids=${encodeURIComponent(songId)}`)
     return res.songs?.[0] ? Math.ceil(res.songs[0].dt / 1000) : 180
   } catch { return 180 }
 }
 
 async function checkBalance() {
   try {
-    const res = await apiGet(`/yunbei/info?cookie=${ck}`)
-    if (res.data?.userPoint?.balance) return parseInt(res.data.userPoint.balance)
-    return 90
-  } catch { return 90 }
+    const res = await apiGet('/yunbei/info')
+    const balance = Number(res.data?.userPoint?.balance)
+    if (res.code !== 200 || !Number.isFinite(balance) || balance < 0) return null
+    return balance
+  } catch { return null }
 }
 
 async function playSong(songId) {
   const progressJitter = Math.floor(Math.random() * 3000) + 500
   try {
-    const res = await apiGet(`/listentogether/play/command?roomId=${ROOM_ID}&commandType=GOTO&formerSongId=-1&targetSongId=${songId}&clientSeq=${clientSeq++}&playStatus=PLAY&progress=${progressJitter}&cookie=${ck}`)
+    const res = await apiGet(`/listentogether/play/command?roomId=${encodeURIComponent(ROOM_ID)}&commandType=GOTO&formerSongId=-1&targetSongId=${encodeURIComponent(songId)}&clientSeq=${clientSeq++}&playStatus=PLAY&progress=${progressJitter}`)
     if (res.code === 200) {
       const duration = await getSongDuration(songId)
       const humanReaction = 1 + Math.floor(Math.random() * 2)
@@ -78,7 +83,7 @@ async function playSong(songId) {
 async function doYunbeiTasks() {
   // 1. 云贝签到
   try {
-    const res = await apiGet(`/yunbei/sign?cookie=${ck}`)
+    const res = await apiGet('/yunbei/sign')
     console.log(`[云贝] 签到: ${JSON.stringify(res).substring(0, 80)}`)
   } catch (e) { console.log(`[云贝] 签到失败: ${e.message}`) }
   await sleep(2000)
@@ -86,20 +91,20 @@ async function doYunbeiTasks() {
   // 2. 红心一首
   const rhSong = SONG_IDS[Math.floor(Math.random() * SONG_IDS.length)]
   try {
-    const res = await apiGet(`/like?id=${rhSong}&like=true&cookie=${ck}`)
+    const res = await apiGet(`/like?id=${encodeURIComponent(rhSong)}&like=true`)
     console.log(`[红心] ${rhSong}: ${JSON.stringify(res).substring(0, 60)}`)
   } catch (e) { console.log(`[红心] 失败: ${e.message}`) }
   await sleep(2000)
 
   // 3. 完成触发的任务
   try {
-    const tasks = await apiGet(`/yunbei/tasks/todo?cookie=${ck}`)
+    const tasks = await apiGet('/yunbei/tasks/todo')
     if (tasks.code === 200 && Array.isArray(tasks.data)) {
       const doneTasks = tasks.data.filter(t => t.userTaskId > 0)
       let done = 0
       for (const t of doneTasks) {
         try {
-          const fr = await apiGet(`/yunbei/task/finish?userTaskId=${t.userTaskId}&cookie=${ck}`)
+          const fr = await apiGet(`/yunbei/task/finish?userTaskId=${t.userTaskId}`)
           if (fr.code === 200) { done++; console.log(`[任务] 完成: ${t.taskName} (+${t.taskPoint})`) }
           await sleep(2000)
         } catch { /* skip */ }
@@ -110,6 +115,7 @@ async function doYunbeiTasks() {
 
   // 4. 云贝推歌
   const balance = await checkBalance()
+  if (balance === null) throw new Error('无法确认云贝余额，停止推歌以避免超额扣费')
   console.log(`[云贝] 余额: ${balance}`)
   await sleep(1000)
 
@@ -119,7 +125,7 @@ async function doYunbeiTasks() {
     const songId = shuffled[idx]
     idx++
     try {
-      const res = await apiGet(`/yunbei/rcmd/song?id=${songId}&reason=${encodeURIComponent('好歌献给你')}&yunbeiNum=10&cookie=${ck}`)
+      const res = await apiGet(`/yunbei/rcmd/song?id=${encodeURIComponent(songId)}&reason=${encodeURIComponent('好歌献给你')}&yunbeiNum=10`)
       if (res.code === 200 && res.data?.recommendOrder) {
         success++
         console.log(`[推歌] #${success} ${songId} 成功`)
@@ -153,7 +159,9 @@ async function run() {
       const songName = await new Promise((resolve) => {
         const ac = new AbortController()
         const timer = setTimeout(() => { ac.abort(); resolve(songId) }, 10000)
-        http.get(`${API_BASE}/song/detail?ids=${songId}`, { signal: ac.signal }, res => {
+        const url = new URL(`/song/detail?ids=${encodeURIComponent(songId)}`, API_BASE)
+        url.searchParams.set('cookie', COOKIE2)
+        http.get(url, { signal: ac.signal }, res => {
           let d = ''
           res.on('data', c => d += c)
           res.on('end', () => {

@@ -3,24 +3,28 @@ import type { ApiEntry } from '../api/categories'
 
 interface ApiFormProps {
   api: ApiEntry
-  onCallApi: (api: ApiEntry, params: Record<string, any>) => void
+  onCallApi: (api: ApiEntry, params: Record<string, string>) => void
   loading: boolean
 }
 
 export default function ApiForm({ api, onCallApi, loading }: ApiFormProps) {
-  const [params, setParams] = useState<Record<string, any>>({})
+  const [params, setParams] = useState<Record<string, string>>(() =>
+    Object.fromEntries((api.params || []).filter(param => param.default !== undefined).map(param => [param.name, param.default!])),
+  )
   const formId = useId()
 
   const handleChange = useCallback((name: string, value: string) => {
     setParams(prev => ({ ...prev, [name]: value }))
   }, [])
 
-  const handleSubmit = useCallback((e: React.FormEvent) => {
+  const handleSubmit = useCallback((e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    onCallApi(api, params)
+    const formData = new FormData(e.currentTarget)
+    const values = Object.fromEntries(formData.entries()) as Record<string, string>
+    onCallApi(api, values)
   }, [api, params, onCallApi])
 
-  const renderInput = (param: { name: string; type: string; default?: string; comment: string }, idx: number) => {
+  const renderInput = (param: NonNullable<ApiEntry['params']>[number], idx: number) => {
     const value = params[param.name] ?? param.default ?? ''
     const inputId = `${formId}-param-${idx}`
     const hintId = `${formId}-hint-${idx}`
@@ -33,6 +37,7 @@ export default function ApiForm({ api, onCallApi, loading }: ApiFormProps) {
           id={inputId}
           className="form-select param-input"
           value={value}
+          required={param.required}
           onChange={(e) => handleChange(param.name, e.target.value)}
           aria-describedby={param.comment ? hintId : undefined}
         >
@@ -51,6 +56,7 @@ export default function ApiForm({ api, onCallApi, loading }: ApiFormProps) {
           className="form-control param-input"
           placeholder={param.comment || param.name}
           value={value}
+          required={param.required}
           onChange={(e) => handleChange(param.name, e.target.value)}
           aria-describedby={param.comment ? hintId : undefined}
         />
@@ -63,6 +69,7 @@ export default function ApiForm({ api, onCallApi, loading }: ApiFormProps) {
           rows={3}
           placeholder={param.comment || param.name}
           value={value}
+          required={param.required}
           onChange={(e) => handleChange(param.name, e.target.value)}
           aria-describedby={param.comment ? hintId : undefined}
         />
@@ -75,6 +82,7 @@ export default function ApiForm({ api, onCallApi, loading }: ApiFormProps) {
           className="form-control param-input"
           placeholder={param.comment || param.name}
           value={value}
+          required={param.required}
           onChange={(e) => handleChange(param.name, e.target.value)}
           aria-describedby={param.comment ? hintId : undefined}
         />

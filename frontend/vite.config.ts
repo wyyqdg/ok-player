@@ -30,6 +30,11 @@ export default defineConfig({
   server: {
     allowedHosts: ['.monkeycode-ai.online', 'dhr.kdns.fr', '.kdns.fr', 'ayyqyyan.ccwu.cc', '.ccwu.cc'],
     proxy: {
+      '/listen-status': {
+        target: 'http://localhost:8001',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/listen-status/, ''),
+      },
       '/api': {
         target: 'http://localhost:3000',
         changeOrigin: true,

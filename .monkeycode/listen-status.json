@@ -1,22 +1,60 @@
 {
-  "pid": 4313,
-  "running": true,
-  "status": "playing",
+  "pid": 5043,
+  "running": false,
+  "status": "failed",
   "artistId": 98481840,
-  "totalPlayed": 0,
+  "totalPlayed": 4,
   "maxSongs": 300,
   "progress": {
-    "account1": 10.512,
-    "account2": 17.016
+    "account1": 64.536,
+    "account2": 65.016
   },
-  "history": [],
-  "updatedAt": "2026-12-01T22:45:09.560Z",
+  "history": [
+    {
+      "songId": 3415826522,
+      "songName": "Ciallo～(∠・ω< )⌒☆",
+      "seconds": {
+        "account1": 201.096979,
+        "account2": 201.096979
+      },
+      "completedAt": "2026-12-02T16:31:48.346Z"
+    },
+    {
+      "songId": 3415826549,
+      "songName": "茶凉透",
+      "seconds": {
+        "account1": 239.424979,
+        "account2": 239.424979
+      },
+      "completedAt": "2026-12-02T16:35:55.116Z"
+    },
+    {
+      "songId": 3411974506,
+      "songName": "心存侥幸",
+      "seconds": {
+        "account1": 181.224979,
+        "account2": 181.224979
+      },
+      "completedAt": "2026-12-02T16:39:01.953Z"
+    },
+    {
+      "songId": 3411975342,
+      "songName": "熄灭",
+      "seconds": {
+        "account1": 139.704979,
+        "account2": 139.704979
+      },
+      "completedAt": "2026-12-02T16:41:26.017Z"
+    }
+  ],
+  "updatedAt": "2026-12-02T16:42:39.605Z",
   "totalSongs": 100,
-  "roomId": "fee43b3e62c78152328120ae6f50b6c6_1796165084",
+  "roomId": "bfbef60e9b173a4d6df0966e4b590266_1796228899",
   "members": [
     9439891228,
     17771993897
   ],
-  "currentSongId": 3416067045,
-  "currentSongName": "不是柚子厨"
+  "currentSongId": 3415826616,
+  "currentSongName": "愿你余生漫长",
+  "lastError": "一起听停止，但房间关闭失败"
 }

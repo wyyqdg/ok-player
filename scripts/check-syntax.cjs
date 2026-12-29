@@ -21,6 +21,7 @@ const javascript = [
   ...['lib', 'test', 'scripts'].flatMap(sources),
 ];
 const shell = [
+  'deploy.sh',
   'start.sh',
   'stop.sh',
   'auto-update-backend-api.sh',

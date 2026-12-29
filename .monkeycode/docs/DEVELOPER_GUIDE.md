@@ -11,6 +11,7 @@ Linux 的 `flock` 和 `/proc` 用于 CLI、完整模式及开发服务监督器�
 | 根目录命令                              | 验证边界                                                                  |
 | --------------------------------------- | ------------------------------------------------------------------------- |
 | `npm run check:syntax`                  | 解析受控 JS 和 Bash 文件，不执行任务                                      |
+| `node --test test/deploy.test.js`       | 临时目录模拟部署、重复启动、更新保护和健康检查；不接触真实容器或账号      |
 | `npm run lint` / `npm run format:check` | 受控根代码 ESLint、Prettier，包含文档格式检查                             |
 | `npm run test:panel`                    | 账号、扫码、身份、授权、运行历史、调度恢复、总控范围及上游接口契约        |
 | `npm run check:web`                     | 前端 oxlint、DOM 交互测试、类型检查和 Vite 生产构建                       |

@@ -7,15 +7,14 @@
 在 Linux 服务器上准备 Git、Docker Engine、支持 `up --wait` 的 Docker Compose v2、OpenSSL 和 curl。镜像自带 Node.js、FFmpeg 和接口模块，不需要另起 API 服务。如果还有清理历史之前的旧仓库，请停掉旧任务、备份私有数据，**在新目录重新克隆，不要合并旧历史**。
 
 ```bash
-git clone --recurse-submodules https://github.com/wyyqdg/ok-player.git
+git clone https://github.com/wyyqdg/ok-player.git
 cd ok-player
-(umask 077; set -C; secret=$(openssl rand -hex 32) && printf 'PANEL_SECRET=%s\n' "$secret" > .env)
-docker compose up -d --build --wait
-docker compose ps
-curl -fsS http://127.0.0.1:8787/healthz
+bash deploy.sh
 ```
 
-创建密钥的命令仅首次执行。在自己的私密终端查看 `.env`，复制 `PANEL_SECRET=` 后的值登录面板。它**不是**网易云密码或 Cookie。已有 `.env` 时不要覆盖、上传或提交。`/healthz` 返回 `{"ok":true}` 表示面板已启动。启动失败时用 `docker compose logs --tail=80 ok-player` 查看原因。
+[部署脚本](deploy.sh) 检查 Docker 和 Compose，自动拉取仓库锁定的接口子模块，首次生成私有 `.env`，构建并启动容器，最后检查 `/healthz`。脚本不会安装系统软件，不会打印密钥，也不会主动绑定账号或打开定时计划。请使用 Git 克隆，不要下载 ZIP。
+
+部署成功后，在**自己的私密终端**查看 `.env`，复制 `PANEL_SECRET=` 后面的值登录面板。它不是网易云密码或 Cookie。已有 `.env` 时脚本保留原内容、设置权限为 `600`；请确保其中有 16–512 字符的 `PANEL_SECRET`，不要上传或提交。如果启动失败，运行 `docker compose ps` 和 `docker compose logs --tail=80 ok-player` 排查，修复后再次运行 `bash deploy.sh`。手动检查：`curl -fsS http://127.0.0.1:8787/healthz`，正常返回 `{"ok":true}`。
 
 默认只对服务器回环地址开放 `8787`，本机访问 `http://127.0.0.1:8787`。远程访问可在自己的电脑上建立 SSH 隧道：
 
@@ -58,20 +57,19 @@ A1 是一起听房主，A2 是成员；只有 A3 执行签到和奖励。三个�
 在原部署目录执行 `docker compose stop` 停止服务，`docker compose start` 恢复运行。`bash start.sh` 与 `bash stop.sh` 也可以启动和停止 Compose。更新前先停止任务并备份数据，确认主仓库和子模块没有待保存的修改。对已使用新版历史的克隆执行：
 
 ```bash
-git pull --ff-only
-git submodule sync -- backend-api
-git submodule update --init --recursive -- backend-api
-docker compose up -d --build --wait
-curl -fsS http://127.0.0.1:8787/healthz
+bash deploy.sh --update
 ```
 
-如果首次克隆时漏了 `--recurse-submodules`，在项目根目录运行上面的两条 `git submodule` 命令再构建。保留原目录、卷和 `.env`，无需重新生成密钥。
+`--update` 要求工作区干净、原 `.env` 存在，只允许快进更新当前跟踪分支，再运行新版脚本。若当前版本还没有 `deploy.sh`，先在新版历史的干净克隆里运行 `git pull --ff-only`，然后执行 `bash deploy.sh`。不带参数只重新部署当前版本，不拉取主仓库新代码。保留原目录、卷和 `.env`；更新失败时不要强制重置或删除数据卷。
 
 ## 不使用容器
 
-推荐 Node.js 24、npm、pnpm 12。根项目和前端使用 npm，`backend-api` 只用 pnpm。先按上文初始化子模块及 `.env`，然后运行：
+推荐 Node.js 24、npm、pnpm 12。根项目和前端使用 npm，`backend-api` 只用 pnpm。不需要运行部署脚本。在已克隆的仓库根目录执行（已有 `.env` 时跳过生成密钥一行）：
 
 ```bash
+git submodule sync -- backend-api
+git submodule update --init --recursive -- backend-api
+(umask 077; set -C; secret=$(openssl rand -hex 32) && printf 'PANEL_SECRET=%s\n' "$secret" > .env)
 npm ci --ignore-scripts
 npm --prefix frontend ci --ignore-scripts
 pnpm --dir backend-api install --frozen-lockfile

@@ -3,31 +3,41 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
+const directories = ['lib', 'scripts', 'test'];
+const legacyPrivateScripts = new Set([
+  'accounts.example.js',
+  'get-cookie.js',
+  'monitor.js',
+  'musician-server.js',
+  'tasks-account2.js',
+  'tasks-account2-room.js',
+  'yunbei-push-all.js',
+]);
 
 function sources(directory) {
-  return fs.readdirSync(path.join(root, directory), { withFileTypes: true }).flatMap((entry) => {
-    const file = path.join(directory, entry.name);
+  const base = path.join(root, directory);
+  if (!fs.statSync(base).isDirectory()) return [];
+  return fs.readdirSync(base, { withFileTypes: true }).flatMap((entry) => {
+    const file = path.posix.join(directory, entry.name);
     if (entry.isDirectory()) return sources(file);
-    return entry.isFile() && /\.(?:js|cjs|mjs)$/.test(entry.name) ? [file] : [];
+    return entry.isFile() ? [file] : [];
   });
 }
 
-const javascript = [
-  'daily-ctl.js',
-  'listen-loop.js',
-  'acct3-listen-0822.js',
-  'a3-random-play.js',
-  'eslint.config.mjs',
-  ...['lib', 'test', 'scripts'].flatMap(sources),
-];
-const shell = [
-  'deploy.sh',
-  'start.sh',
-  'stop.sh',
-  'auto-update-backend-api.sh',
-  'auto-update-backend-api-watcher.sh',
-  'lib/service-processes.sh',
-];
+const files = [
+  ...fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
+    if (
+      !entry.isFile() ||
+      legacyPrivateScripts.has(entry.name) ||
+      /^accounts.*\.js$/.test(entry.name)
+    )
+      return [];
+    return [entry.name];
+  }),
+  ...directories.flatMap(sources),
+].sort();
+const javascript = files.filter((file) => /\.(?:js|cjs|mjs)$/.test(file));
+const shell = files.filter((file) => /\.sh$/.test(file));
 let failures = 0;
 
 for (const [command, flag, files] of [

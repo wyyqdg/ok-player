@@ -8,15 +8,15 @@ Linux 的 `flock` 和 `/proc` 用于 CLI、完整模式及开发服务监督器�
 
 ## 质量入口
 
-| 根目录命令                              | 验证边界                                                                  |
-| --------------------------------------- | ------------------------------------------------------------------------- |
-| `npm run check:syntax`                  | 解析受控 JS 和 Bash 文件，不执行任务                                      |
-| `node --test test/deploy.test.js`       | 临时目录模拟部署、重复启动、更新保护和健康检查；不接触真实容器或账号      |
-| `npm run lint` / `npm run format:check` | 受控根代码 ESLint、Prettier，包含文档格式检查                             |
-| `npm run test:panel`                    | 账号、扫码、身份、授权、运行历史、调度恢复、总控范围及上游接口契约        |
-| `npm run check:web`                     | 前端 oxlint、DOM 交互测试、类型检查和 Vite 生产构建                       |
-| `npm test`                              | 根目录离线测试串行运行；完整套件需 Linux、Bash、Git、flock、/proc、FFmpeg |
-| `npm run check`                         | 依次执行根语法、格式、lint、全套根测试。前端另跑 `npm run check:web`      |
+| 根目录命令                              | 验证边界                                                                   |
+| --------------------------------------- | -------------------------------------------------------------------------- |
+| `npm run check:syntax`                  | 自动发现根目录及 `lib`、`scripts`、`test` 下的 JS、Bash 并解析，不执行任务 |
+| `node --test test/deploy.test.js`       | 临时目录模拟部署、重复启动、更新保护和健康检查；不接触真实容器或账号       |
+| `npm run lint` / `npm run format:check` | 受控根代码 ESLint、Prettier，包含文档格式检查                              |
+| `npm run test:panel`                    | 账号、扫码、身份、授权、运行历史、调度恢复、总控范围及上游接口契约         |
+| `npm run check:web`                     | 前端 oxlint、DOM 交互测试、类型检查和 Vite 生产构建                        |
+| `npm test`                              | 根目录离线测试串行运行；完整套件需 Linux、Bash、Git、flock、/proc、FFmpeg  |
+| `npm run check`                         | 依次执行根语法、格式、lint、全套根测试。前端另跑 `npm run check:web`       |
 
 根测试只使用注入账号、时钟、临时状态、本地 HTTP 或进程替身。`test/backend-api-routes.test.js` 装载实际模块、替换网络调用，核对目录、二维码与签到回执。`test/panel-http.test.js` 用临时回环端口检查鉴权和账号变更；`test/panel-scheduler.test.js` 检查计划和重启行为。`test/daily-profiles.test.js` 验证不同范围无需不相关账号。
 

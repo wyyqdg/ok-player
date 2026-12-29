@@ -24,6 +24,7 @@ accounts.local.*
 /.monkeycode-tmp-files/
 /data/
 /.monkeycode/*.lock
+/.monkeycode/MEMORY.md
 /.monkeycode/a3-daily-count.json
 /.monkeycode/a3-played-songs.json
 /.monkeycode/last-signin-date

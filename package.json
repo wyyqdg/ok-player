@@ -1,21 +1,30 @@
 {
-  "name": "workspace",
+  "name": "ok-player",
   "version": "0.0.0",
   "private": true,
-  "description": "Offline checks for the NCM daily controller and service scripts",
+  "description": "OK Player · 服务端每日任务与账号管理面板",
   "type": "commonjs",
   "engines": {
     "node": "^22.13.0 || >=24.0.0"
   },
   "scripts": {
+    "start": "node --env-file-if-exists=.env scripts/server.cjs",
+    "build": "npm --prefix frontend run build",
     "check:syntax": "node scripts/check-syntax.cjs",
     "lint": "eslint --max-warnings=0 daily-ctl.js listen-loop.js acct3-listen-0822.js a3-random-play.js lib test scripts eslint.config.mjs",
     "format": "prettier --write daily-ctl.js listen-loop.js acct3-listen-0822.js a3-random-play.js \"lib/**/*.{js,cjs}\" \"test/**/*.js\" \"scripts/**/*.cjs\" eslint.config.mjs package.json package-lock.json .prettierrc.json README.md \".monkeycode/docs/**/*.md\"",
     "format:check": "prettier --check daily-ctl.js listen-loop.js acct3-listen-0822.js a3-random-play.js \"lib/**/*.{js,cjs}\" \"test/**/*.js\" \"scripts/**/*.cjs\" eslint.config.mjs package.json package-lock.json .prettierrc.json README.md \".monkeycode/docs/**/*.md\"",
     "test": "node --test --test-concurrency=1 --test-reporter=spec test/*.test.js",
-    "check": "npm run check:syntax && npm run format:check && npm run lint && npm test"
+    "check": "npm run check:syntax && npm run format:check && npm run lint && npm test",
+    "test:panel": "node --test --test-reporter=spec test/panel*.test.js test/backend*.test.js test/daily-profiles.test.js",
+    "check:web": "npm --prefix frontend run lint && npm --prefix frontend test && npm run build"
   },
   "dependencies": {
-    "ffmpeg-static": "^5.3.0"
+    "ffmpeg-static": "^5.3.0",
+    "express": "^5.3.0"
+  },
+  "devDependencies": {
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3"
   }
 }

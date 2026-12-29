@@ -3,6 +3,14 @@ dist/
 *.log
 .DS_Store
 accounts.js
+accounts.json
+accounts.json.*.tmp
+accounts.local.*
+*.sqlite*
+/secrets/
+/panel-secret*
+/qr_login*.png
+/task-status-account3.md
 .env
 .env.*
 !.env.example
@@ -14,3 +22,11 @@ accounts.js
 /.monkeycode/auto-stop.json
 /.monkeycode/*.tmp
 /.monkeycode-tmp-files/
+/data/
+/.monkeycode/*.lock
+/.monkeycode/a3-daily-count.json
+/.monkeycode/a3-played-songs.json
+/.monkeycode/last-signin-date
+/.monkeycode/listen-status.json
+/.monkeycode/timed-together-result.json
+/.monkeycode/timed-together-summary.json

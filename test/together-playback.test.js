@@ -3,12 +3,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { setImmediate: nextTurn } = require('node:timers/promises');
 const runtime = require('../lib/task-runtime');
 const { runTogether } = require('../lib/together-playback');
 
 function fixture(options = {}) {
-  const stateDir = fs.mkdtempSync('/tmp/opencode/together-status-test-');
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'together-status-test-'));
   const calls = [];
   const waits = [];
   const mediaCalls = [];

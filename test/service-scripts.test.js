@@ -3,13 +3,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 
 const source = path.resolve(__dirname, '..');
-const OFFICIAL = 'https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced.git';
+const OFFICIAL = 'https://github.com/MFC-Creations/NeteaseCloudMusicApi.git';
 const REF = 'refs/service-scripts/upstream-main';
 const gitEnv = {
   ...process.env,
@@ -135,7 +136,7 @@ const allowed = ['rev-parse', 'ls-files', 'ls-tree', 'status', 'merge-base', 'di
 if (!allowed.includes(command)) { console.error('OFFLINE_GIT_COMMAND_BLOCKED'); process.exit(91); }
 fs.appendFileSync(process.env.OFFLINE_GIT_LOG, JSON.stringify(argv) + '\n');
 if (command === 'fetch') {
-  const url = 'https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced.git';
+  const url = OFFICIAL;
   if (argv.at(-2) !== url || argv.at(-1) !== '+refs/heads/main:refs/service-scripts/upstream-main' || !argv.includes('--no-write-fetch-head')) {
     console.error('OFFLINE_NETWORK_BLOCKED'); process.exit(92);
   }
@@ -169,7 +170,7 @@ setTimeout(() => {}, 30000);
 `;
 
 async function fixture(t, options = {}) {
-  const directory = fs.mkdtempSync('/tmp/opencode/service-scripts-test-');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'service-scripts-test-'));
   const project = path.join(directory, 'project space');
   const upstream = path.join(directory, 'upstream');
   const ports = await Promise.all([freePort(), freePort(), freePort()]);
@@ -228,7 +229,7 @@ async function fixture(t, options = {}) {
   );
   put(path.join(project, 'frontend', 'node_modules', 'vite', 'bin', 'vite.js'), service);
   put(path.join(project, 'musician-server.js'), service);
-  put(path.join(project, 'musician-page.html'), '<!doctype html><title>Offline</title>');
+  put(path.join(project, 'frontend/dist/index.html'), '<!doctype html><title>Offline</title>');
   put(path.join(directory, 'bin', 'git'), gitStub, 0o700);
   const env = {
     ...gitEnv,
@@ -293,6 +294,7 @@ function readLines(file) {
 }
 
 function begin(fixture, script, args = [], extra = {}) {
+  if (script === 'start.sh' || script === 'stop.sh') args = ['--dev', ...args];
   const child = spawn('bash', [path.join(fixture.project, script), ...args], {
     cwd: fixture.directory,
     env: { ...fixture.env, ...extra },
@@ -866,7 +868,7 @@ test('cached musician page changes require an explicit owned restart', async (t)
   const started = await cli(f, 'start.sh', ['musician']);
   assert.equal(started.code, 0, started.output);
   const saved = serviceRecord(f, 'musician').self;
-  put(path.join(f.project, 'musician-page.html'), '<!doctype html><title>Changed</title>');
+  put(path.join(f.project, 'frontend/dist/index.html'), '<!doctype html><title>Changed</title>');
   const changed = await cli(f, 'start.sh', ['musician']);
   assert.equal(changed.code, 1, changed.output);
   assert.match(changed.output, /SERVICE_VERSION_CHANGED/);
@@ -995,29 +997,15 @@ test('production musician contract rejects non-8002 before services, Git or HTTP
   await assertNoFixtureProcesses(f);
 });
 
-for (const roles of [
-  [],
-  ['backend', 'frontend'],
-  ['frontend'],
-  ['backend', 'musician'],
-  ['musician'],
-]) {
-  test(`production consumer contract rejects non-3000 backend for ${roles.join('+') || 'default start'}`, async (t) => {
-    const f = await fixture(t, { productionPorts: true });
-    assert.notEqual(f.ports[0], 3000);
-    const result = await cli(f, 'start.sh', roles, { SERVICE_MUSICIAN_PORT: '8002' });
-    assert.equal(result.code, 1, result.output);
-    assert.match(
-      result.output,
-      /SERVICE_PORT_CONTRACT: frontend and musician target backend port 3000/,
-    );
-    assert.match(result.output, /SERVICE_BACKEND_PORT must equal 3000/);
-    assert.equal(readLines(f.env.OFFLINE_SERVICE_PIDS).length, 0);
-    assert.equal(readLines(f.env.OFFLINE_GIT_LOG).length, 0);
-    assert.equal(fs.existsSync(f.env.OFFLINE_HTTP_HITS), false);
-    await assertNoFixtureProcesses(f);
-  });
-}
+test('frontend and backend can use independent development ports', async (context) => {
+  const project = await fixture(context, { productionPorts: true });
+  assert.notEqual(project.ports[0], 3000);
+  const result = await cli(project, 'start.sh', ['backend', 'frontend']);
+  assert.equal(result.code, 0, result.output);
+  assert.equal(serviceRecord(project, 'backend').port, project.ports[0]);
+  assert.equal(serviceRecord(project, 'frontend').port, project.ports[1]);
+  assert.equal(fetches(project).length, 0);
+});
 
 test('production contract permits backend-only custom PORT with an isolated HTTP entry', async (t) => {
   const f = await fixture(t, { productionPorts: true });
@@ -1029,20 +1017,20 @@ test('production contract permits backend-only custom PORT with an isolated HTTP
   assert.equal(fetches(f).length, 0);
 });
 
-test('consumer preflight also rejects a running custom backend after the configured port is restored', async (t) => {
-  const f = await fixture(t);
+test('standalone consumers do not disturb an existing backend on a custom port', async (context) => {
+  const project = await fixture(context);
   const custom = await freePort();
-  assert.notEqual(custom, f.ports[0]);
-  const started = await cli(f, 'start.sh', ['backend'], { SERVICE_BACKEND_PORT: String(custom) });
+  const started = await cli(project, 'start.sh', ['backend'], {
+    SERVICE_BACKEND_PORT: String(custom),
+  });
   assert.equal(started.code, 0, started.output);
-  const saved = serviceRecord(f).self;
-  const pids = readLines(f.env.OFFLINE_SERVICE_PIDS);
+  const saved = serviceRecord(project).self;
   for (const role of ['frontend', 'musician']) {
-    const result = await cli(f, 'start.sh', [role]);
-    assert.equal(result.code, 1, result.output);
-    assert.match(result.output, /SERVICE_PORT_CONTRACT: Registered backend port/);
+    const result = await cli(project, 'start.sh', [role]);
+    assert.equal(result.code, 0, result.output);
     assert.ok(samePID(saved));
-    assert.deepEqual(readLines(f.env.OFFLINE_SERVICE_PIDS), pids);
+    assert.equal(serviceRecord(project).port, custom);
+    assert.ok(serviceRecord(project, role));
   }
 });
 

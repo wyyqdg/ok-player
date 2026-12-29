@@ -95,13 +95,13 @@ test('run succeeds when immediate exit is followed by cleanup beyond the command
 });
 
 test('jobRoot accepts the child session after birth and preserves identity fallbacks', () => {
-  const root = '/fixture/project';
+  const root = path.resolve('fixture', 'project');
   const anchor = { pid: 420, sid: 100, start: '1234', cwd: root };
   const saved = { ...anchor, command: 'saved-command' };
   const current = {
     ...anchor,
     sid: anchor.pid,
-    cwd: `${root}/child`,
+    cwd: path.join(root, 'child'),
     command: 'current-command',
   };
   let observed = current;

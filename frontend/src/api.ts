@@ -1,0 +1,79 @@
+import type { ApiFailure, Overview, Profile, Route, Schedule } from './types';
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+export const failure = (reason: unknown): ApiFailure =>
+  reason instanceof ApiError
+    ? { status: reason.status, message: reason.message }
+    : { status: 0, message: '无法连接服务端，请检查服务状态' };
+export async function call<T>(
+  path: string,
+  options: { method?: string; body?: unknown; signal?: AbortSignal } = {},
+): Promise<T> {
+  const { method = 'GET', body, signal } = options;
+  const timeout = AbortSignal.timeout(60000);
+  let result: Response;
+  try {
+    result = await fetch('/control' + path, {
+      method,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      headers:
+        method === 'GET'
+          ? { Accept: 'application/json' }
+          : { 'Content-Type': 'application/json', 'X-OK-Player': 'panel' },
+      body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+    });
+  } catch {
+    if (signal?.aborted) throw new ApiError(0, '请求已取消');
+    if (timeout.aborted) throw new ApiError(0, '请求超时，请先刷新确认操作结果');
+    throw new ApiError(0, '无法连接服务端，请检查服务状态');
+  }
+  const value = await result.json().catch(() => null);
+  if (result.status === 401 && path !== '/login') {
+    if (!signal?.aborted) window.dispatchEvent(new Event('panel:expired'));
+    throw new ApiError(401, '请重新登录管理面板');
+  }
+  if (!result.ok)
+    throw new ApiError(
+      result.status,
+      typeof value?.error === 'string' && value.error.length < 180
+        ? value.error
+        : '服务暂时不可用，请稍后重试',
+    );
+  if (!value || typeof value !== 'object') throw new ApiError(502, '服务端响应格式异常');
+  return value as T;
+}
+export const api = {
+  login: (secret: string) => call<{ ok: boolean }>('/login', { method: 'POST', body: { secret } }),
+  logout: () => call('/logout', { method: 'POST' }),
+  overview: (signal?: AbortSignal) => call<Overview>('/overview', { signal }),
+  saveSchedule: (value: Pick<Schedule, 'enabled' | 'time' | 'profile'>) =>
+    call<Schedule>('/schedule', { method: 'PUT', body: value }),
+  run: (profile: Profile, mode: 'run' | 'check') =>
+    call<{ id: number }>('/runs', { method: 'POST', body: { profile, mode } }),
+  stop: (id: number) => call('/runs/' + id + '/stop', { method: 'POST' }),
+  getRun: (id: number, signal?: AbortSignal) =>
+    call<import('./types').Run>('/runs/' + id, { signal }),
+  routes: (signal?: AbortSignal) => call<Route[]>('/routes', { signal }),
+  qr: (id: string) =>
+    call<{ ticket: string; expires: number; image: string }>('/accounts/' + id + '/qr', {
+      method: 'POST',
+    }),
+  poll: (id: string, ticket: string) =>
+    call<{ status: 'waiting' | 'scanned' | 'bound' | 'expired' }>('/accounts/' + id + '/poll', {
+      method: 'POST',
+      body: { ticket },
+    }),
+  cancelQr: (id: string, ticket: string) =>
+    call('/accounts/' + id + '/cancel', { method: 'POST', body: { ticket } }),
+  verify: (id: string) => call('/accounts/' + id + '/verify', { method: 'POST' }),
+  remove: (id: string) => call('/accounts/' + id, { method: 'DELETE' }),
+  importLocal: () => call<{ imported: number }>('/accounts/import', { method: 'POST' }),
+  stopWorker: (kind: string) => call('/workers/' + kind + '/stop', { method: 'POST' }),
+};

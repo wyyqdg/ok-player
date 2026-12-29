@@ -1,0 +1,25 @@
+services:
+  ok-player:
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "127.0.0.1:${PANEL_PORT:-8787}:8787"
+    environment:
+      PANEL_SECRET: "${PANEL_SECRET:?Set PANEL_SECRET in .env before starting}"
+      PANEL_ORIGIN: "${PANEL_ORIGIN:-}"
+    volumes:
+      - ok-player-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+volumes:
+  ok-player-data:

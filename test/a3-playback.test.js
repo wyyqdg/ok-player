@@ -17,6 +17,10 @@ const progress = (seconds, extra = {}) => ({
 });
 
 function fixture(t, options = {}) {
+  const readDirectory = fs.readdirSync;
+  t.mock.method(fs, 'readdirSync', (directory, ...args) =>
+    directory === '/proc' ? [] : readDirectory.call(fs, directory, ...args),
+  );
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'a3-playback-test-'));
   t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
   const calls = [];
@@ -34,11 +38,13 @@ function fixture(t, options = {}) {
     calls.push({ endpoint, ...parameters });
     events.push(endpoint);
     assert.equal(parameters.cookie, 'only-a3');
-    assert.ok(['/personal_fm', '/song/url', '/scrobble/v1', '/yunbei/tasks'].includes(endpoint));
+    assert.ok(
+      ['/radio/fm/personal', '/song/url', '/scrobble/v1', '/yunbei/tasks'].includes(endpoint),
+    );
     const override = options.respond?.(endpoint, parameters);
     if (override !== undefined) return override;
     if (endpoint === '/yunbei/tasks') return progress(checks++ ? (options.after ?? 1800) : 0);
-    if (endpoint === '/personal_fm') {
+    if (endpoint === '/radio/fm/personal') {
       const data = options.queues?.[queues++] ?? [{ id: 101 }, { id: 102 }];
       return { code: 200, data };
     }
@@ -103,7 +109,7 @@ test('private FM sequential real media precedes scrobble with exact measured sec
   assert.equal(result.details.totalPlayed, 2);
   assert.deepEqual(f.events, [
     '/yunbei/tasks',
-    '/personal_fm',
+    '/radio/fm/personal',
     '/song/url',
     'media',
     '/scrobble/v1',
@@ -141,12 +147,12 @@ test('missing private FM task remains pending and an empty queue has bounded ret
     respond: (endpoint) =>
       endpoint === '/yunbei/tasks'
         ? { code: 200, data: [] }
-        : endpoint === '/personal_fm'
+        : endpoint === '/radio/fm/personal'
           ? { code: 200, data: [] }
           : undefined,
   });
   assert.equal((await f.run('private-fm')).status, 'pending');
-  assert.equal(f.calls.filter((call) => call.endpoint === '/personal_fm').length, 5);
+  assert.equal(f.calls.filter((call) => call.endpoint === '/radio/fm/personal').length, 5);
   assert.equal(f.mediaCalls.length, 0);
 });
 
@@ -355,7 +361,7 @@ test('abort interrupts an injected API or retry wait that ignores signal', async
     const f = fixture(t, {
       songs: [101, 102],
       respond: (endpoint) => {
-        if (stage === 'api' && endpoint === '/personal_fm') {
+        if (stage === 'api' && endpoint === '/radio/fm/personal') {
           controller.abort();
           return new Promise(() => {});
         }

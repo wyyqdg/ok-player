@@ -1,0 +1,102 @@
+import { useState } from 'react';
+import { Headphones, Square } from 'lucide-react';
+import { api, failure } from '../api';
+import type { PanelProps } from '../types';
+import { Dialog, Notice } from './Frame';
+
+export function StopButton({
+  runId,
+  worker,
+  refresh,
+}: {
+  runId?: number;
+  worker?: string;
+  refresh: PanelProps['refresh'];
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const title = worker ? (worker === 'a3' ? 'A3 后台播放' : 'A1 / A2 一起听') : '总控 #' + runId;
+  async function stop() {
+    setBusy(true);
+    setError('');
+    try {
+      if (worker) await api.stopWorker(worker);
+      else if (runId) await api.stop(runId);
+      setConfirming(false);
+      await refresh();
+    } catch (reason) {
+      setError(failure(reason).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="button small danger"
+        disabled={busy}
+        onClick={() => {
+          setError('');
+          setConfirming(true);
+        }}
+      >
+        <Square size={14} />
+        {worker ? '停止播放' : '停止总控'}
+      </button>
+      {confirming && (
+        <Dialog
+          title={'停止' + title + '？'}
+          close={() => {
+            if (!busy) setConfirming(false);
+          }}
+        >
+          <p className="muted">
+            {worker
+              ? '将向该播放进程发送停止请求，定时计划不会改变。'
+              : '已执行的操作无法撤回。保留已完成步骤和领取回执，独立播放不会随总控停止。'}
+          </p>
+          {error && <Notice kind="error">{error}</Notice>}
+          <div className="actions end">
+            <button disabled={busy} className="button" onClick={() => setConfirming(false)}>
+              取消
+            </button>
+            <button disabled={busy} className="button danger solid" onClick={stop}>
+              {busy ? '正在停止…' : '确认停止'}
+            </button>
+          </div>
+        </Dialog>
+      )}
+    </>
+  );
+}
+export function Workers({ data, refresh }: PanelProps) {
+  const active = data.workers.filter((worker) => worker.running);
+  if (!active.length) return null;
+  return (
+    <section className="card pad stack">
+      <h2 className="row">
+        <Headphones size={19} />
+        独立后台播放
+      </h2>
+      <p className="hint">
+        进程运行不代表平台已记账。
+        {data.latest?.status === 'running'
+          ? '请先停止总控，再停止播放。'
+          : '关闭页面或关闭计划不会中断播放。'}
+      </p>
+      {active.map((worker) => (
+        <div className="row between" key={worker.kind}>
+          <span className="row">
+            <span className="signal-dot" />
+            {worker.kind === 'a3' ? 'A3 私人 FM / 随机播放' : 'A1 / A2 一起听'}
+          </span>
+          {data.latest?.status !== 'running' && (
+            <StopButton worker={worker.kind} refresh={refresh} />
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}

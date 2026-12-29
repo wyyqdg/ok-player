@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const runtime = require('../lib/task-runtime');
@@ -48,6 +49,7 @@ test('API只把参数放POST body，保留部署前缀', async () => {
   );
   assert.equal(observedUrl.searchParams.has('_nocache'), true);
   assert.equal(observed.method, 'POST');
+  assert.equal(observed.redirect, 'error');
   assert.deepEqual(JSON.parse(observed.body), { cookie: 'fixture-cookie', type: 1 });
 });
 
@@ -72,8 +74,9 @@ test('不合法响应形状作为失败', async () => {
   }
 });
 
-test('状态缺失使用默认，损坏和读取错误均显式失败', () => {
-  const dir = fs.mkdtempSync('/tmp/opencode/task-runtime-test-');
+test('状态缺失使用默认，损坏和读取错误均显式失败', (context) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'task-runtime-test-'));
+  context.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'state.json');
   assert.deepEqual(runtime.readJson(file, { missing: true }), { missing: true });
   fs.writeFileSync(file, '{');
@@ -81,14 +84,20 @@ test('状态缺失使用默认，损坏和读取错误均显式失败', () => {
   assert.throws(() => runtime.readJson(dir), runtime.TaskError);
 });
 
-test('状态原子写入且更新可重读，目录目标写失败可区分', () => {
-  const dir = fs.mkdtempSync('/tmp/opencode/task-runtime-test-');
+test('状态原子写入且更新可重读，目录目标写失败时清理临时文件', (context) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'task-runtime-test-'));
+  context.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'state.json');
+  const open = context.mock.method(fs, 'openSync');
   runtime.writeJson(file, { count: 199 });
+  assert.deepEqual(open.mock.calls[0].arguments.slice(1), ['wx', 0o600]);
   runtime.writeJson(file, { count: 200 });
   assert.deepEqual(runtime.readJson(file), { count: 200 });
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-  assert.throws(() => runtime.writeJson(dir, {}), runtime.StateError);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  const invalid = path.join(dir, 'invalid');
+  fs.mkdirSync(invalid);
+  assert.throws(() => runtime.writeJson(invalid, {}), runtime.StateError);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['invalid', 'state.json']);
 });
 
 for (const value of [null, true, [1], '1e0', 1.1, -1]) {

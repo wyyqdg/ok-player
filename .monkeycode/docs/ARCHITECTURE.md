@@ -1,68 +1,42 @@
-# 系统架构
+# 运行结构
 
-## 职责分层
-
-根运行层用 Node 内置模块编排每日任务和只读播放核验，文件状态承载结果及领取意图。服务层用 Bash 入口和独立 Node 管理器处理进程归属、文件锁、就绪、回滚及上游检测。API 子模块负责把项目端点转换为平台请求；真实执行会产生网络和业务副作用。
-
-前端是独立的 React 19 / TypeScript / Vite 8 / Bootstrap 5 页面集合。当前页面任务实现与根总控各自执行，尚未共享完整的证据、回执和串行编排契约。
+生产环境只启动一个面板服务。`scripts/server.cjs` 读取配置、设置私有文件权限、检查前端构建产物，监听成功才启动调度。浏览器关闭、切换页面、退出面板都不会停止服务器计划。
 
 ```mermaid
 flowchart LR
-    Daily["daily-ctl.js"] --> Runtime["lib/task-runtime.js"]
-    Daily --> Checks["lib/playback-checks.js"]
-    Entries["三个短生命周期核验 CLI"] --> Runtime
-    Entries --> Checks
-    Daily --> State["每日快照与奖励回执"]
-    Checks --> Ledgers["遗留账本只读预算"]
-    Runtime --> API["backend-api (默认3000)"]
-    Checks --> API
-    Front["frontend (默认5173)"] --> API
-    Musician["musician-server.js (固定8002)"] --> API
-    Shell["四个 shell 入口"] --> Services["lib/service-processes.cjs"]
-    Services --> API
-    Services --> Front
-    Services --> Musician
-    API --> Platform["网易云平台"]
-    Client["真实媒体与广告客户端"] --> Platform
+    Web["React 管理面板"] --> HTTP["Express /control"]
+    HTTP --> Auth["管理会话"]
+    HTTP --> Accounts["扫码与身份核对"]
+    HTTP --> Controller["手动与每日调度"]
+    Controller --> Database["SQLite 计划及历史"]
+    Controller --> Daily["lib/daily 总控"]
+    CLI["daily-ctl.js"] --> Daily
+    Daily --> State["业务快照与领取回执"]
+    Daily --> Workers["Linux 独立播放进程"]
+    Accounts --> API["lib/ncm 适配层"]
+    Workers --> API
+    Daily --> API
+    API --> Upstream["backend-api 模块"]
 ```
 
-图中展示运行时依赖；根测试使用离线替身验证这些边界。
+## 服务和信任边界
 
-## 目录与入口
+- `lib/panel/server.js` 只提供静态构建产物、`/healthz` 和已定义的 `/control` 操作。接口目录是元数据，没有任意转发、命令执行或账号凭据下载入口。
+- `lib/panel/auth.js` 校验管理密钥、来源、请求类型与防跨站请求头；管理会话保存在内存，12 小时过期，重启失效。它与网易云账号登录互相独立。
+- `lib/panel/bindings.js` 管理三个账号位置。二维码票据按管理会话、位置与有效期隔离。平台确认后查询身份，原位置重新登录必须匹配原 UID。只返回账号摘要，不回传网易云 Cookie。
+- `lib/ncm/routes.js` 从子模块构造目录并封装兼容差异。默认 `lib/ncm/client.js` 延迟启动工作线程加载上游模块；按请求传递账号，不缓存业务结果。显式设置 `PROJECT_API_URL` 则改用外部 HTTP 传输。更新子模块后需重启或重新构建镜像。
 
-| 位置                                   | 职责                                                          |
-| -------------------------------------- | ------------------------------------------------------------- |
-| `当前工作区/daily-ctl.js`              | 三账号身份核验、a3 签到及奖励、阶段串行与汇总                 |
-| `当前工作区/lib/task-runtime.js`       | 北京日期、POST 传输、成功判定、原子文件写入、CLI 信号与总控锁 |
-| `当前工作区/lib/playback-checks.js`    | 进程预检、房间成员、官方 FM 进度、随机历史及只读预算          |
-| `当前工作区/listen-loop.js`            | a1/a2 的 `together` 核验                                      |
-| `当前工作区/acct3-listen-0822.js`      | a3 的 `private-fm` 核验                                       |
-| `当前工作区/a3-random-play.js`         | a3 的 `random` 核验                                           |
-| `当前工作区/lib/service-processes.sh`  | 从自身路径定位项目并交接给 Node 管理器                        |
-| `当前工作区/lib/service-processes.cjs` | `start` / `stop` / `sync` / `watch` 及所属进程树清理          |
-| `当前工作区/backend-api/`              | 已初始化 API 子模块；路由文件名映射端点                       |
-| `当前工作区/frontend/`                 | 浏览器页面；开发配置将 `/api` 转给固定 backend 3000           |
-| `当前工作区/test/`                     | 注入 API、时钟、临时状态、本地 Git 和服务替身                 |
+## 调度和数据
 
-## 状态边界
+`lib/panel/store.js` 在数据目录持有 `panel-owner.sqlite` 排他事务，阻止多实例同时调度。`panel.sqlite` 使用 WAL；启动定时运行时，在同一个事务写入运行记录和当天的 `lastDay`。按北京日期建立部分唯一索引，保留最近 60 次运行。异常重启后正在执行的记录展示为中断，不自动重发。
 
-- 总控默认在 `当前工作区/.monkeycode/` 保存 `daily-state.json`、历史签到日期和总控锁。正常执行逐项持久化；检查模式保留业务状态文件，CLI 锁仍可能创建文件。
-- 遗留每日计数和歌曲数组由随机核验只读。跨日只重新计算观察预算，原文件保持原样；损坏文件保留并失败。
-- 服务状态独立位于 `当前工作区/logs/service-processes/`，包含归属记录、锁、日志和依赖确认信息。服务管理不以业务签到或播放账本作为进程依据。
-- 身份与本地配置要经过 `/user/account` UID 对照。签到缓存按 a3 UID 与北京日期复用，回执按 a3 UID 及周期复用。
+`lib/panel/controller.js` 负责校验范围、占用、取消和脱敏进度。`lib/panel/runner.js` 在 Linux 持有与 CLI 相同的 `runtime/daily-ctl.lock`。共用锁要求同一状态目录。服务首次启动不会自动导入旧配置或开启定时。
 
-阶段状态采用 `completed`、`skipped`、`pending`、`failed`。`finished` 表示本轮完成收尾落盘，完整完成还要求全部必需阶段成功及未中断；FM 完成后必须存在独立的后置云贝阶段。
+- `accounts.json` 是私有账号源，不在前端、Git 和镜像构建上下文中。账号更改会检查活跃总控和独立进程。
+- `daily-state.json` 和 `last-signin-date` 是业务状态，不是面板运行表。只读模式写面板历史，不写业务快照、签到标记或领取意图。
+- `lib/daily/index.js` 协调 `signin.js`、`rewards.js`、`receipts.js`、`playback.js`；`state.js` 根据执行范围判定结果。`lib/task-runtime.js` 负责请求、时钟、文件和 CLI 锁。
+- `lib/playback-launcher.js` 为完整执行启动独立的 `together` 与 `a3` 进程，通过入口、任务类型和进程出生时间核对身份。后台进程存活只代表正在运行，不是平台完成证明。定时关闭、停止总控、停止后台播放是三个不同操作。
 
-## 前端局限
+## 前端
 
-| 源码                                                   | 当前行为与完成边界                                                                                                                          |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `当前工作区/frontend/src/pages/PlaygroundPage.tsx`     | 有真实音频路径，也保留模拟 scrobble；完整播放路径允许错误、超时或零播放后继续受理上报，多线程使用 `Promise.all`；VIP 任务列表按查询结果展示 |
-| `当前工作区/frontend/src/pages/TasksPage.tsx`          | 选中账号共享任务队列，可并发；模拟打卡直接使用配置时长；VIP 任务列表按查询结果展示                                                          |
-| `当前工作区/frontend/src/pages/ListenTogetherPage.tsx` | 有建房、加入、歌单和播放控制及浏览器音频；未接入根总控可靠媒体证据，也未强制 a3 房间角色约束                                                |
-
-两个任务页面共用领取筛选逻辑：云贝待办仅对明确完成、未标记发放且带有效 `userTaskId` 的项目调用 `/yunbei/task/finish`；音乐人只处理周期 `status: 20` 或阶段 `status: 100` 且有 `rewardType` 的未发放奖励，并传入 `userMissionId` 对应的 `id` 和已知 `period`。领取接口受理只显示为待核验，不代表奖励已到账；前端页面尚未接入根总控的持久化领取回执机制。VIP 新版列表 `/vip/tasks/v1` 只提供任务进度；成长值通过独立的 `/vip/growthpoint/get` 或 `/vip/growthpoint/getall` 接口领取。
-
-页面结果与总控快照分别解释。根 CLI 的只读保证覆盖根核验入口，前端按钮仍可能产生真实业务请求。可靠媒体完成、广告观看及严格角色限制属于待客户端完成项。
-
-接口详见 `当前工作区/.monkeycode/docs/INTERFACES.md`；阶段、核验和服务细节分别见 `当前工作区/.monkeycode/docs/模块/每日总控.md`、`当前工作区/.monkeycode/docs/模块/播放核验.md`、`当前工作区/.monkeycode/docs/模块/服务同步.md`。
+`frontend/src/App.tsx` 管理登录状态、哈希导航和状态刷新。五个页面共享 `api.ts`、`types.ts` 和组件，计划表单草稿不被轮询覆盖。生产由 Express 同源托管，开发时仅将 `/control` 代理到回环面板服务。浏览器没有单独的签到队列。

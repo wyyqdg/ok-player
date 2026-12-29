@@ -1,13 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { startStatusServer } = require('../lib/listen-status-server');
 
 async function fixture(t) {
-  const dir = fs.mkdtempSync('/tmp/opencode/listen-status-');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'listen-status-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const stateFile = path.join(dir, 'state.json');
   const server = await startStatusServer({ stateFile, port: 0, host: '127.0.0.1' });

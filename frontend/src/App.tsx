@@ -1,105 +1,184 @@
-import { useState } from 'react'
-import { callApi } from './api/client'
-import { apiCategories, type ApiEntry } from './api/categories'
-import Layout from './components/Layout'
-import ApiCategoryPage from './pages/ApiCategoryPage'
-import HomePage from './pages/HomePage'
-import AllApisPage from './pages/AllApisPage'
-import PlaygroundPage from './pages/PlaygroundPage'
-import LoginPage from './pages/LoginPage'
-import ListenTogetherPage from './pages/ListenTogetherPage'
-import TasksPage from './pages/TasksPage'
-import DualMonitorPage from './pages/DualMonitorPage'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowRight, KeyRound, LoaderCircle, ShieldCheck } from 'lucide-react';
+import { api, failure } from './api';
+import { AppFrame, Brand, Notice } from './components/Frame';
+import { links } from './display';
+import { Home } from './pages/Home';
+import { SchedulePage } from './pages/Schedule';
+import { Accounts } from './pages/Accounts';
+import { Runs } from './pages/Runs';
+import { Routes } from './pages/Routes';
+import type { Overview } from './types';
 
-function App() {
-  const [currentPage, setCurrentPage] = useState<string>('playground')
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null)
-  const [selectedApi, setSelectedApi] = useState<ApiEntry | null>(null)
-  const [response, setResponse] = useState<any>(null)
-  const [loading, setLoading] = useState(false)
-  const [cookie, setCookie] = useState('')
-
-  const handleCallApi = async (api: ApiEntry, params: Record<string, string>) => {
-    setLoading(true)
-    setResponse(null)
-    const fullParams = { ...params }
-    if (cookie) fullParams.cookie = cookie
+function Login({ refresh, issue }: { refresh: () => Promise<void>; issue: string }) {
+  const [secret, setSecret] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!secret || busy) return;
+    setBusy(true);
+    setError('');
     try {
-      const result = await callApi(api.path, fullParams, api.method || 'POST')
-      setResponse(result)
+      await api.login(secret);
+      setSecret('');
+      await refresh();
+    } catch (reason) {
+      setError(failure(reason).message);
     } finally {
-      setLoading(false)
+      setBusy(false);
     }
   }
-
-  const handleCategorySelect = (categoryId: string) => {
-    setSelectedCategory(categoryId)
-    setSelectedApi(null)
-    setResponse(null)
-    setCurrentPage('category')
-  }
-
-  const handleApiSelect = (api: ApiEntry) => {
-    setSelectedApi(api)
-    setResponse(null)
-  }
-
-  const handleBreadcrumb = (page: string) => {
-    setCurrentPage(page)
-    if (page !== 'category') {
-      setSelectedCategory(null)
-      setSelectedApi(null)
-    }
-  }
-
   return (
-    <Layout
-      categories={apiCategories}
-      currentPage={currentPage}
-      selectedCategory={selectedCategory}
-      selectedApi={selectedApi}
-      cookie={cookie}
-      setCookie={setCookie}
-      onCategorySelect={handleCategorySelect}
-      onBreadcrumb={handleBreadcrumb}
-    >
-        {currentPage === 'home' && (
-          <HomePage
-            categories={apiCategories}
-            onCategorySelect={handleCategorySelect}
-          />
-        )}
-        {currentPage === 'all' && (
-          <AllApisPage
-            categories={apiCategories}
-            onApiSelect={(api) => {
-              setSelectedApi(api)
-              setResponse(null)
-              const cat = apiCategories.find(c => c.apis.some(a => a.path === api.path && a.name === api.name))
-              if (cat) setSelectedCategory(cat.id)
-              setCurrentPage('category')
-            }}
-          />
-        )}
-        {currentPage === 'category' && selectedCategory && (
-          <ApiCategoryPage
-            category={apiCategories.find(c => c.id === selectedCategory)!}
-            selectedApi={selectedApi}
-            onApiSelect={handleApiSelect}
-            onCallApi={handleCallApi}
-            response={response}
-            loading={loading}
-          />
-        )}
-        {currentPage === 'playground' && <PlaygroundPage />}
-        {currentPage === 'listentogether' && <ListenTogetherPage />}
-        {currentPage === 'tasks' && <TasksPage />}
-        {currentPage === 'dual' && <DualMonitorPage />}
-        {currentPage === 'login' && (
-          <LoginPage cookie={cookie} setCookie={setCookie} />
-        )}
-      </Layout>
-  )
+    <main className="login-page">
+      <div className="login-box card">
+        <Brand />
+        <div className="login-title">
+          <h1>登录签到总控</h1>
+          <p className="muted">使用部署时配置的管理密钥进入面板。</p>
+        </div>
+        <form className="stack" onSubmit={submit}>
+          <label className="field">
+            管理密钥
+            <span className="input-wrap">
+              <KeyRound size={18} />
+              <input
+                type="password"
+                required
+                maxLength={512}
+                autoComplete="current-password"
+                placeholder="请输入管理密钥"
+                value={secret}
+                onChange={(event) => setSecret(event.target.value)}
+              />
+            </span>
+          </label>
+          {(error || issue) && <Notice kind="error">{error || issue}</Notice>}
+          <button className="button primary" disabled={busy || !secret}>
+            {busy ? <LoaderCircle className="spin" size={18} /> : null}
+            {busy ? '正在验证' : '登录面板'}
+            {!busy && <ArrowRight size={17} />}
+          </button>
+        </form>
+        <p className="login-note">
+          <ShieldCheck size={16} />
+          网易云账号在进入面板后单独扫码绑定。
+        </p>
+      </div>
+    </main>
+  );
 }
-
-export default App
+function locationState() {
+  const [key, part] = window.location.hash.slice(1).split('/');
+  const page = links.some(([name]) => key === name) ? key : 'home';
+  const id = Number(part);
+  return { page, runId: page === 'runs' && Number.isSafeInteger(id) && id > 0 ? id : null };
+}
+export default function App() {
+  const [route, setRoute] = useState(locationState);
+  const [data, setData] = useState<Overview | null | undefined>(undefined);
+  const [error, setError] = useState('');
+  const request = useRef<AbortController | null>(null);
+  const loggedIn = Boolean(data);
+  const running =
+    data?.latest?.status === 'running' || data?.workers.some((worker) => worker.running);
+  const clearSession = useCallback(() => {
+    request.current?.abort();
+    setData(null);
+    setError('');
+  }, []);
+  const refresh = useCallback(async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    try {
+      const snapshot = await api.overview(controller.signal);
+      if (!controller.signal.aborted) {
+        setData(snapshot);
+        setError('');
+      }
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      const problem = failure(reason);
+      if (problem.status === 401) clearSession();
+      else setError(problem.message);
+    } finally {
+      if (request.current === controller) request.current = null;
+    }
+  }, [clearSession]);
+  useEffect(() => {
+    const navigate = () => {
+      setRoute(locationState());
+      document.documentElement.scrollTop = 0;
+    };
+    window.addEventListener('hashchange', navigate);
+    window.addEventListener('panel:expired', clearSession);
+    void refresh();
+    return () => {
+      request.current?.abort();
+      window.removeEventListener('hashchange', navigate);
+      window.removeEventListener('panel:expired', clearSession);
+    };
+  }, [refresh, clearSession]);
+  useEffect(() => {
+    if (!loggedIn) return;
+    const sync = () => {
+      if (!document.hidden && !request.current) void refresh();
+    };
+    const timer = window.setInterval(sync, running ? 4000 : 20000);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [loggedIn, refresh, running]);
+  async function logout() {
+    try {
+      await api.logout();
+      clearSession();
+      window.location.hash = 'home';
+    } catch (reason) {
+      if (failure(reason).status !== 401) setError('退出失败，请检查网络并重试');
+    }
+  }
+  if (data === undefined)
+    return (
+      <main className="login-page">
+        <div className="stack center">
+          <Brand />
+          {error ? (
+            <>
+              <Notice kind="error">{error}</Notice>
+              <button className="button" onClick={refresh}>
+                重新连接
+              </button>
+            </>
+          ) : (
+            <p role="status" className="row muted">
+              <LoaderCircle className="spin" size={17} />
+              正在连接管理服务…
+            </p>
+          )}
+        </div>
+      </main>
+    );
+  if (!data) return <Login issue={error} refresh={refresh} />;
+  const props = { data, refresh };
+  return (
+    <AppFrame
+      page={route.page}
+      now={data.now}
+      offline={Boolean(error)}
+      onRefresh={refresh}
+      onLogout={logout}
+    >
+      {error && <Notice kind="error">{error}。当前显示上次同步的状态，请刷新确认。</Notice>}
+      {data.schedule.error && <Notice kind="error">定时调度：{data.schedule.error}</Notice>}
+      {route.page === 'home' && <Home {...props} />}
+      {route.page === 'schedule' && <SchedulePage {...props} />}
+      {route.page === 'accounts' && <Accounts {...props} />}
+      {route.page === 'runs' && <Runs {...props} runId={route.runId} />}
+      {route.page === 'routes' && <Routes data={data} />}
+    </AppFrame>
+  );
+}

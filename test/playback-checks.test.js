@@ -12,7 +12,7 @@ const runtime = require('../lib/task-runtime');
 const { checkPlayback, verifyPlaybackAccounts } = require('../lib/playback-checks');
 
 const ROOT = path.resolve(__dirname, '..');
-const TEMP_ROOT = '/tmp/opencode';
+const TEMP_ROOT = require('node:os').tmpdir();
 const CLOCK = () => new Date('2026-11-14T04:00:00.000Z');
 const ACCOUNTS = Object.freeze({
   account1: Object.freeze({ id: 'account1', userId: 101, cookie: 'offline-fixture-a1' }),

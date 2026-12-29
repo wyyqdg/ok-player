@@ -1,10 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const musicianTasksNew = require('../backend-api/module/musician_tasks_new');
-const musicianMissionVisitPage = require('../backend-api/module/musician_mission_visit_page');
+const { catalog, handlerFor, invoke } = require('../lib/ncm/routes');
+const musicianTasksNew = handlerFor('/musician/tasks/new');
+const musicianMissionVisitPage = handlerFor('/musician/mission/visit/page');
 const dislikeList = require('../backend-api/module/dislike_list');
 const djCategoryList = require('../backend-api/module/dj_category_list');
-const mlogMycollect = require('../backend-api/module/mlog_mycollect');
+const mlogMycollect = handlerFor('/mlog/mycollect');
 const vipTasksV1 = require('../backend-api/module/vip_tasks_v1');
 const vipGrowthpointGet = require('../backend-api/module/vip_growthpoint_get');
 const vipGrowthpointGetall = require('../backend-api/module/vip_growthpoint_getall');
@@ -136,4 +137,159 @@ test('VIP成长值按ID领取和一键领取使用各自的上游接口', async 
   assert.deepEqual(calls[0][1], { taskIds: 'task-a,task-b' });
   assert.equal(calls[1][0], '/api/vipnewcenter/app/level/task/reward/getall');
   assert.deepEqual(calls[1][1], {});
+});
+
+test('接口目录覆盖上游完整注册表，仅增加本地音乐人兼容接口', async () => {
+  const { getModulesDefinitions } = require('../backend-api/server');
+  const path = require('node:path');
+  const definitions = await getModulesDefinitions(
+    path.join(__dirname, '../backend-api/module'),
+    { 'daily_signin.js': '/daily_signin' },
+    false,
+  );
+  assert.deepEqual(
+    catalog
+      .filter((entry) => !entry.local)
+      .map((entry) => entry.path)
+      .sort(),
+    definitions.map((entry) => entry.route).sort(),
+  );
+  assert.equal(new Set(catalog.map((entry) => entry.path)).size, catalog.length);
+  for (const entry of catalog) {
+    assert.equal(typeof handlerFor(entry.path), 'function', entry.path);
+    assert.ok(entry.title && entry.title !== entry.name, entry.path);
+  }
+  assert.throws(() => handlerFor('/unregistered'));
+});
+
+test('私人 FM、一起听来源和列表字段与新上游对齐', async () => {
+  const calls = [];
+  const capture = async (...args) => {
+    calls.push(args);
+    return { code: 200 };
+  };
+  await handlerFor('/radio/fm/personal')({}, capture);
+  await handlerFor('/listentogether/room/create')({ refer: 'search_music' }, capture);
+  const sync = handlerFor('/listentogether/sync/list/command');
+  await sync({ randomList: ' 1,,2 ', displayList: '2, 1' }, capture);
+  assert.equal(calls[0][0], '/api/v1/radio/get');
+  assert.equal(calls[1][1].refer, 'search_music');
+  const list = JSON.parse(calls[2][1].playlistParam);
+  assert.deepEqual(list.randomList, ['1', '2']);
+  assert.deepEqual(list.displayList, ['2', '1']);
+  assert.throws(() => sync({ randomList: '', displayList: '2' }, capture));
+});
+
+test('签到和只读核验所用上游路径都存在', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const modules = [
+    'daily-ctl.js',
+    'lib/task-runtime.js',
+    'lib/panel/bindings.js',
+    'lib/playback-checks.js',
+    'lib/a3-playback.js',
+    'lib/together-playback.js',
+  ];
+  const daily = path.resolve(__dirname, '../lib/daily');
+  if (fs.existsSync(daily))
+    modules.push(
+      ...fs
+        .readdirSync(daily)
+        .filter((file) => file.endsWith('.js'))
+        .map((file) => 'lib/daily/' + file),
+    );
+  const used = new Set();
+  for (const file of modules) {
+    const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+    for (const [, endpoint] of source.matchAll(/['"](\/[a-z0-9_/-]+)['"]/g)) {
+      if (/^\/(proc|tmp)(\/|$)/.test(endpoint)) continue;
+      used.add(endpoint);
+    }
+  }
+  assert.ok(used.size >= 20);
+  for (const endpoint of used) assert.equal(typeof handlerFor(endpoint), 'function', endpoint);
+});
+
+test('内置上游只还原每日签到明确的重复回执，其他失败不当成成功', async () => {
+  const duplicate = { status: 400, body: { code: -2, msg: '重复签到' } };
+  const reject = (error) => async () => {
+    throw error;
+  };
+  assert.deepEqual(await invoke('/daily_signin', { type: 1 }, reject(duplicate)), duplicate.body);
+  for (const error of [
+    { ...duplicate, status: 502 },
+    { status: 400, body: { code: -2, msg: '未知错误' } },
+    { status: 400, body: { code: 1000, msg: '重复签到' } },
+  ])
+    await assert.rejects(
+      invoke('/daily_signin', { type: 1 }, reject(error)),
+      (value) => value === error,
+    );
+  await assert.rejects(
+    invoke('/user/account', {}, reject(duplicate)),
+    (value) => value === duplicate,
+  );
+});
+
+test('五项签到实际加载上游模块，检查调用路径、身份隔离和 VIP 双回执', async () => {
+  const calls = [];
+  const request = async (uri, payload, options) => {
+    calls.push({ uri, payload });
+    assert.equal(options.cookie.fixture, 'A3');
+    return { status: 200, body: { code: 200 }, cookie: [] };
+  };
+  for (const route of [
+    '/daily_signin',
+    '/vip/sign',
+    '/yunbei/sign',
+    '/vip/growthpoint/getall',
+    '/musician/sign',
+  ]) {
+    const result = await invoke(route, { type: 1, cookie: 'fixture=A3' }, request);
+    assert.equal(result.code, 200);
+    if (route === '/vip/sign') {
+      assert.equal(result.signed, true);
+      assert.equal(result.taskSign.code, 200);
+      assert.equal(result.checkinDetail.code, 200);
+    }
+  }
+  assert.deepEqual(calls[0].payload, { type: 1 });
+  assert.deepEqual(
+    calls.map((item) => item.uri),
+    [
+      '/api/point/dailyTask',
+      '/api/vip-center-bff/task/sign',
+      '/api/vipnewcenter/app/level/user/checkin/history/detail',
+      '/api/pointmall/user/sign',
+      '/api/vipnewcenter/app/level/task/reward/getall',
+      '/api/creator/user/access',
+    ],
+  );
+});
+
+test('扫码登录使用真实上游封装和本地二维码生成，所有网络由替身接管', async () => {
+  const request = async (uri, payload) => {
+    assert.equal(payload.type, 3);
+    if (uri === '/api/login/qrcode/unikey') {
+      return { status: 200, body: { code: 200, unikey: 'offline-key' }, cookie: [] };
+    }
+    assert.equal(uri, '/api/login/qrcode/client/login');
+    assert.equal(payload.key, 'offline-key');
+    return { status: 200, body: { code: 803 }, cookie: ['fixture=offline'] };
+  };
+  const key = (await invoke('/login/qr/key', {}, request)).data.unikey;
+  const image = await invoke('/login/qr/create', { key, qrimg: true }, request);
+  assert.ok(image.data.qrimg.startsWith('data:image/png;base64,'));
+  const result = await invoke('/login/qr/check', { key }, request);
+  assert.equal(result.code, 803);
+  const loginCookie = Reflect.get(result, 'cookie');
+  assert.equal(loginCookie, 'fixture=offline');
+  assert.deepEqual(
+    await invoke('/user/account', { cookie: loginCookie }, async (_uri, _payload, options) => {
+      assert.equal(options.cookie.fixture, 'offline');
+      return { status: 200, body: { code: 200, profile: { userId: 42 } }, cookie: [] };
+    }),
+    { code: 200, profile: { userId: 42 } },
+  );
 });

@@ -1,4 +1,4 @@
 [submodule "backend-api"]
 	path = backend-api
-	url = https://github.com/dhrw444/api-enhanced.git
-	branch = 261114-feat-musician-visit-page
+	url = https://github.com/wyyqdg/NeteaseCloudMusicApi.git
+	branch = main

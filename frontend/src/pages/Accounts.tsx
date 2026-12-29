@@ -15,6 +15,7 @@ import { symbolFor, profiles, type Account, type PanelProps } from '../types';
 import { Dialog, Notice } from '../components/Frame';
 import { localTime } from '../display';
 import { Workers } from '../components/RunActions';
+import { AccountLogin } from '../components/AccountLogin';
 
 function describe(entry: Account) {
   return {
@@ -25,17 +26,7 @@ function describe(entry: Account) {
 }
 type Slot = ReturnType<typeof describe>;
 type Code = Awaited<ReturnType<typeof api.qr>>;
-function QrDialog({
-  slot,
-  renew,
-  onBound,
-  close,
-}: {
-  slot: Slot;
-  renew: boolean;
-  onBound: () => void;
-  close: () => void;
-}) {
+function QrLogin({ slot, onBound }: { slot: Slot & { revision: string }; onBound: () => void }) {
   const [round, setRound] = useState(0);
   const [code, setCode] = useState<Code | null>(null);
   const [seconds, setSeconds] = useState(0);
@@ -51,7 +42,7 @@ function QrDialog({
       window.clearTimeout(timer);
       window.clearInterval(countdown);
       if (ticket) {
-        void api.cancelQr(slot.id, ticket).catch(() => {});
+        void api.cancelLogin(slot.id, ticket).catch(() => {});
         ticket = '';
       }
     };
@@ -77,7 +68,7 @@ function QrDialog({
     }
     async function begin() {
       try {
-        const value = await api.qr(slot.id);
+        const value = await api.qr(slot.id, slot.revision);
         ticket = value.ticket;
         if (stopped) {
           cancel();
@@ -109,7 +100,7 @@ function QrDialog({
       window.removeEventListener('pagehide', leave);
       cancel();
     };
-  }, [slot.id, round, onBound]);
+  }, [slot.id, slot.revision, round, onBound]);
   function retry() {
     setCode(null);
     setState('waiting');
@@ -117,14 +108,8 @@ function QrDialog({
     setRound((current) => current + 1);
   }
   return (
-    <Dialog
-      title={(renew ? '重新登录 ' : '绑定 ') + slot.symbol + ' · ' + slot.title}
-      close={close}
-    >
-      <p className="muted">
-        请使用网易云音乐 App 扫描二维码，并在手机上确认。
-        {renew ? '请使用原账号；如需更换账号，请先解绑。' : ''}
-      </p>
+    <>
+      <p className="muted">请使用网易云音乐 App 扫描二维码，并在手机上确认。</p>
       {issue || state === 'expired' ? (
         <>
           <Notice kind="error">{issue || '二维码已失效，请重新获取。'}</Notice>
@@ -161,15 +146,12 @@ function QrDialog({
           正在生成二维码…
         </div>
       )}
-      <button className="button" onClick={close}>
-        取消绑定
-      </button>
-    </Dialog>
+    </>
   );
 }
 export function Accounts(props: PanelProps) {
   const { data, refresh } = props;
-  const [qr, setQr] = useState<Slot | null>(null);
+  const [login, setLogin] = useState<(Slot & { revision: string }) | null>(null);
   const [remove, setRemove] = useState<(Slot & { revision: string }) | null>(null);
   const [editing, setEditing] = useState<(Slot & { revision: string }) | null>(null);
   const [remark, setRemark] = useState('');
@@ -182,11 +164,11 @@ export function Accounts(props: PanelProps) {
   const locked = data.latest?.status === 'running' || data.workers.some((worker) => worker.running);
   const disabled = Boolean(locked || busy);
   const bound = useCallback(() => {
-    setQr(null);
-    setMessage(qr?.symbol + ' 已通过身份核验并绑定。');
+    setLogin(null);
+    setMessage(login?.symbol + ' 已通过身份核验并绑定。');
     setIssue('');
     void refresh();
-  }, [qr, refresh]);
+  }, [login, refresh]);
   async function perform(key: string, operation: () => Promise<string>) {
     if (disabled) return;
     setBusy(key);
@@ -215,7 +197,7 @@ export function Accounts(props: PanelProps) {
           onClick={() => {
             setIssue('');
             setMessage('');
-            setQr(next);
+            setLogin({ ...next, revision: data.accountsRevision });
           }}
         >
           <Plus size={17} />
@@ -276,7 +258,7 @@ export function Accounts(props: PanelProps) {
                     ? '每天 ' + plan.time + ' · ' + profiles[plan.profile].label
                     : entry.bound
                       ? '尚未启用定时计划'
-                      : '扫码后可在总控中选择此账号'}
+                      : '绑定后可在总控中选择此账号'}
                 </p>
               </div>
               <div className="identity">
@@ -311,11 +293,11 @@ export function Accounts(props: PanelProps) {
                 onClick={() => {
                   setIssue('');
                   setMessage('');
-                  setQr(slot);
+                  setLogin({ ...slot, revision: data.accountsRevision });
                 }}
               >
-                <QrCode size={17} />
-                {entry?.bound ? '重新扫码登录' : '扫码绑定 ' + slot.symbol}
+                <ShieldCheck size={17} />
+                {entry?.bound ? '重新登录 ' + slot.symbol : '绑定 ' + slot.symbol}
               </button>
               {entry?.bound && (
                 <div className="actions between">
@@ -361,13 +343,13 @@ export function Accounts(props: PanelProps) {
           登录信息
         </h2>
         <p className="muted">
-          登录凭据仅保存在服务器数据目录，网页不展示
-          Cookie。重新扫码只能更新原账号。解绑仅删除本服务保存的登录信息，不注销网易云账号。
+          支持扫码、手机号验证码和本人 CK
+          导入。登录凭据保存在服务器数据目录，不会回传到网页。重新登录只能更新原账号。解绑仅删除本地登录信息，不注销网易云账号。
         </p>
         <p className="muted">
           {data.canImport
             ? '服务器已配置旧账号文件。导入仅填充空位置，所有待导入账号核验通过后才统一保存。'
-            : '如需迁移原账号，请在服务器配置 PROJECT_ACCOUNTS_FILE，或为每个账号重新扫码。'}
+            : '如需从旧版批量迁移，请在服务器配置 PROJECT_ACCOUNTS_FILE。'}
         </p>
       </section>
       {editing && (
@@ -417,13 +399,17 @@ export function Accounts(props: PanelProps) {
           </form>
         </Dialog>
       )}
-      {qr && (
-        <QrDialog
-          slot={qr}
-          renew={Boolean(data.accounts.find((item) => item.id === qr.id)?.bound)}
+      {login && (
+        <AccountLogin
+          id={login.id}
+          revision={login.revision}
+          title={(login.bound ? '重新登录 ' : '绑定 ') + login.symbol + ' · ' + login.title}
+          renew={login.bound}
           onBound={bound}
-          close={() => setQr(null)}
-        />
+          close={() => setLogin(null)}
+        >
+          <QrLogin slot={login} onBound={bound} />
+        </AccountLogin>
       )}
       {remove && (
         <Dialog

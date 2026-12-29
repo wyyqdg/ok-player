@@ -52,7 +52,7 @@ async function until(condition) {
 }
 function mount(context, options = {}) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
-    url: 'http://localhost:8787/' + (options.hash ?? ''),
+    url: (options.origin ?? 'http://localhost:8787') + '/' + (options.hash ?? ''),
     runScripts: 'outside-only',
     pretendToBeVisual: true,
   });
@@ -136,7 +136,7 @@ function mount(context, options = {}) {
   const find = (selector) => document.querySelector(selector);
   const button = (label) =>
     Array.from(document.querySelectorAll('button')).find(
-      (item) => item.textContent.trim() === label,
+      (item) => item.textContent.trim() === label || item.getAttribute('aria-label') === label,
     );
   const shown = (value) => document.body.textContent.includes(value);
   const input = (element, value) => {
@@ -424,6 +424,8 @@ test('添加第四个账号、编辑备注、按账号读取历史', async (cont
   });
   await until(() => view.button('添加账号'));
   view.button('添加账号').click();
+  await until(() => view.button('扫码登录'));
+  view.button('扫码登录').click();
   await until(() => view.shown('A4 已通过身份核验并绑定'));
   await until(() => view.find('.account-card:last-child .link-button'));
   view.find('.account-card:last-child .link-button').click();
@@ -437,6 +439,105 @@ test('添加第四个账号、编辑备注、按账号读取历史', async (cont
   view.input(view.find('[aria-label="执行账号"]'), 'account4');
   await until(() => view.shown('#88'));
   assert.ok(view.shown('A4 · 仅签到'));
+});
+
+test('短信登录保留区号与前导零，发送后锁定号码，确认前不会保存账号', async (context) => {
+  const view = mount(context, {
+    hash: '#accounts',
+    reply: ({ path, data }) => {
+      if (path.endsWith('/account1/sms'))
+        return Response.json({ ticket: 'sms-demo', ttlMs: 300000, resendMs: 60000 });
+      if (path.endsWith('/account1/sms/confirm')) {
+        data.accounts[1].bound = true;
+        return Response.json({ status: 'bound' });
+      }
+      return Response.json({}, { status: 400 });
+    },
+  });
+  await until(() => view.button('绑定 A1'));
+  view.button('绑定 A1').click();
+  await until(() => view.button('手机号登录'));
+  assert.ok(!view.calls.some((call) => call.path.includes('/accounts/')));
+  view.button('手机号登录').click();
+  await until(() => view.find('dialog input[type=tel]'));
+  assert.ok(view.button('发送验证码').disabled);
+  view.input(view.find('dialog input[aria-label="国际区号"]'), '+1');
+  view.input(view.find('dialog input[type=tel]'), '2025550100');
+  await until(() => !view.button('发送验证码').disabled);
+  view.button('发送验证码').click();
+  await until(() => view.button('验证并登录'));
+  assert.ok(view.find('dialog input[type=tel]').disabled);
+  assert.ok(view.button('验证并登录').disabled);
+  assert.ok(view.shown('秒后可重发'));
+  view.input(view.find('dialog input[autocomplete="one-time-code"]'), '001234');
+  await until(() => !view.button('验证并登录').disabled);
+  view.button('验证并登录').click();
+  await until(() => view.shown('A1 已通过身份核验并绑定'));
+  const sent = view.calls.filter((call) => call.path.includes('/accounts/'));
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[0].body, {
+    accountsRevision: 'first',
+    phone: '2025550100',
+    countrycode: '1',
+  });
+  assert.deepEqual(sent[1].body, { ...sent[0].body, ticket: 'sms-demo', captcha: '001234' });
+  assert.equal(view.window.localStorage.length, 0);
+});
+
+test('切换方式撤销短信票据，CK 需要本人确认且失败即清空', async (context) => {
+  const view = mount(context, {
+    hash: '#accounts',
+    reply: ({ path }) => {
+      if (path.endsWith('/sms'))
+        return Response.json({ ticket: 'demo', ttlMs: 300000, resendMs: 60000 });
+      if (path.endsWith('/cancel')) return Response.json({ ok: true });
+      return Response.json({ error: '身份核验失败' }, { status: 422 });
+    },
+  });
+  await until(() => view.button('重新登录 A3'));
+  view.button('重新登录 A3').click();
+  await until(() => view.button('手机号登录'));
+  view.button('手机号登录').click();
+  await until(() => view.find('dialog input[type=tel]'));
+  view.input(view.find('dialog input[aria-label="国际区号"]'), '1');
+  view.input(view.find('dialog input[type=tel]'), '2025550100');
+  await until(() => !view.button('发送验证码').disabled);
+  view.button('发送验证码').click();
+  await until(() => view.button('验证并登录'));
+  view.button('切换登录方式').click();
+  await until(() => view.calls.some((call) => call.path.endsWith('/account3/cancel')));
+  view.button('导入本人 CK').click();
+  await until(() => view.button('核验并导入'));
+  const field = view.find('dialog input[type="password"]');
+  view.input(view.find('dialog input[inputmode="numeric"]'), '1000004');
+  view.input(field, 'MUSIC_U=offline');
+  assert.ok(view.button('核验并导入').disabled);
+  view.find('dialog input[type=checkbox]').click();
+  await until(() => !view.button('核验并导入').disabled);
+  view.button('核验并导入').click();
+  await until(() => view.shown('身份核验失败'));
+  assert.equal(field.value, '');
+  assert.ok(view.button('核验并导入').disabled);
+  const submitted = view.calls.find((call) => call.path.endsWith('/account3/session'));
+  assert.deepEqual(submitted.body, {
+    accountsRevision: 'first',
+    userId: '1000004',
+    cookie: 'MUSIC_U=offline',
+    ownAccount: true,
+  });
+  assert.equal(view.window.localStorage.length, 0);
+  assert.equal(view.window.sessionStorage.length, 0);
+});
+
+test('非回环 HTTP 禁止输入手机或 CK，扫码仍可选择', async (context) => {
+  const view = mount(context, { hash: '#accounts', origin: 'http://panel.example' });
+  await until(() => view.button('添加账号'));
+  view.button('添加账号').click();
+  await until(() => view.button('扫码登录'));
+  assert.ok(!view.button('扫码登录').disabled);
+  assert.ok(view.button('手机号登录').disabled);
+  assert.ok(view.button('导入本人 CK').disabled);
+  assert.ok(!view.find('dialog input'));
 });
 
 test('扫码只使用所选位置，关闭撤销票据，确认后刷新绑定状态', async (context) => {
@@ -461,12 +562,16 @@ test('扫码只使用所选位置，关闭撤销票据，确认后刷新绑定�
       return Response.json({}, { status: 404 });
     },
   });
-  await until(() => view.button('扫码绑定 A1'));
-  view.button('扫码绑定 A1').click();
+  await until(() => view.button('绑定 A1'));
+  view.button('绑定 A1').click();
+  await until(() => view.button('扫码登录'));
+  view.button('扫码登录').click();
   await until(() => view.find('dialog img'));
   view.button('取消绑定').click();
   await until(() => view.calls.some((call) => call.path === '/control/accounts/account1/cancel'));
-  view.button('扫码绑定 A3').click();
+  view.button('绑定 A3').click();
+  await until(() => view.button('扫码登录'));
+  view.button('扫码登录').click();
   await until(() => view.shown('A3 已通过身份核验并绑定'));
   assert.equal(view.find('dialog'), null);
   assert.deepEqual(
@@ -489,8 +594,10 @@ test('二维码使用服务端剩余时间，到期移除图片并停止轮询�
       return Response.json({ ok: true });
     },
   });
-  await until(() => view.button('扫码绑定 A1'));
-  view.button('扫码绑定 A1').click();
+  await until(() => view.button('绑定 A1'));
+  view.button('绑定 A1').click();
+  await until(() => view.button('扫码登录'));
+  view.button('扫码登录').click();
   await until(() => view.shown('二维码剩余 1 秒'));
   await until(() => view.button('重新获取二维码'));
   assert.equal(view.find('dialog img'), null);
@@ -502,11 +609,11 @@ test('二维码使用服务端剩余时间，到期移除图片并停止轮询�
   await until(() => view.find('dialog img'));
   assert.equal(issued, 2);
   view.window.dispatchEvent(new view.window.Event('pagehide'));
-  await until(() => view.button('重新获取二维码'));
+  await until(() => view.button('扫码登录'));
   view.window.dispatchEvent(new view.window.Event('pageshow'));
   assert.equal(view.find('dialog img'), null);
   assert.equal(issued, 2);
-  view.button('重新获取二维码').click();
+  view.button('扫码登录').click();
   await until(() => view.find('dialog img'));
   assert.equal(issued, 3);
   view.button('取消绑定').click();

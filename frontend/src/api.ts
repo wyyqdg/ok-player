@@ -75,11 +75,40 @@ export const api = {
   getRun: (id: number, signal?: AbortSignal) =>
     call<import('./types').Run>('/runs/' + id, { signal }),
   routes: (signal?: AbortSignal) => call<Route[]>('/routes', { signal }),
-  qr: (id: string) =>
+  sendSms: (id: string, accountsRevision: string, phone: string, countrycode: string) =>
+    call<{ ticket: string; ttlMs: number; resendMs: number }>('/accounts/' + id + '/sms', {
+      method: 'POST',
+      body: { accountsRevision, phone, countrycode },
+    }),
+  confirmSms: (
+    id: string,
+    accountsRevision: string,
+    phone: string,
+    countrycode: string,
+    ticket: string,
+    captcha: string,
+  ) =>
+    call<{ status: 'bound' }>('/accounts/' + id + '/sms/confirm', {
+      method: 'POST',
+      body: { accountsRevision, phone, countrycode, ticket, captcha },
+    }),
+  importSession: (
+    id: string,
+    accountsRevision: string,
+    userId: string,
+    cookie: string,
+    ownAccount: boolean,
+  ) =>
+    call<{ status: 'bound' }>('/accounts/' + id + '/session', {
+      method: 'POST',
+      body: { accountsRevision, userId, cookie, ownAccount },
+    }),
+  qr: (id: string, accountsRevision: string) =>
     call<{ ticket: string; expires: number; ttlMs: number; image: string }>(
       '/accounts/' + id + '/qr',
       {
         method: 'POST',
+        body: { accountsRevision },
       },
     ),
   poll: (id: string, ticket: string) =>
@@ -87,7 +116,7 @@ export const api = {
       method: 'POST',
       body: { ticket },
     }),
-  cancelQr: (id: string, ticket: string) =>
+  cancelLogin: (id: string, ticket: string) =>
     call('/accounts/' + id + '/cancel', { method: 'POST', body: { ticket } }),
   verify: (id: string) => call('/accounts/' + id + '/verify', { method: 'POST' }),
   rename: (id: string, remark: string, accountsRevision: string) =>

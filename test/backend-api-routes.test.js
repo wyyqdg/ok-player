@@ -289,6 +289,31 @@ test('上游复合模块的首个子请求触发限流后，不继续后面的�
   );
 });
 
+test('短信发送和登录使用上游封装，区号、验证码与会话字段可传递', async () => {
+  const phone = '2025550100';
+  const captcha = '001234';
+  const sent = await invoke('/captcha/sent', { phone, ctcode: '1' }, async (uri, payload) => {
+    assert.equal(uri, '/api/sms/captcha/sent');
+    assert.equal(payload.cellphone, phone);
+    assert.equal(payload.ctcode, '1');
+    return { status: 200, body: { code: 200, data: true }, cookie: [] };
+  });
+  assert.equal(sent.data, true);
+  const login = await invoke(
+    '/login/cellphone',
+    { phone, countrycode: '1', captcha },
+    async (uri, payload) => {
+      assert.equal(uri, '/api/w/login/cellphone');
+      assert.equal(payload.phone, phone);
+      assert.equal(payload.countrycode, '1');
+      assert.equal(payload.captcha, captcha);
+      return { status: 200, body: { code: 200 }, cookie: ['MUSIC_U=offline', '__csrf=fixture'] };
+    },
+  );
+  assert.match(Reflect.get(login, 'cookie'), /MUSIC_U=offline/);
+  assert.match(Reflect.get(login, 'cookie'), /__csrf=fixture/);
+});
+
 test('扫码登录使用真实上游封装和本地二维码生成，所有网络由替身接管', async () => {
   const request = async (uri, payload) => {
     assert.equal(payload.type, 3);

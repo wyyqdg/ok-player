@@ -902,6 +902,35 @@ fieldset:disabled .profile-select label {
 body:has(dialog[open]) {
   overflow: hidden;
 }
+.login-method {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 14px;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 14px;
+  color: var(--accent);
+  border-radius: 12px;
+}
+.login-method:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-ink);
+}
+.login-method strong {
+  color: var(--text);
+}
+.login-method small {
+  display: block;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.phone-fields {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  gap: 10px;
+}
 .qr-frame {
   padding: 3px;
   align-self: center;

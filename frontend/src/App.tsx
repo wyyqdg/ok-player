@@ -62,7 +62,7 @@ function Login({ refresh, issue }: { refresh: () => Promise<void>; issue: string
         </form>
         <p className="login-note">
           <ShieldCheck size={16} />
-          网易云账号在进入面板后单独扫码绑定。
+          进入面板后，可通过扫码、手机验证码或本人 CK 绑定网易云账号。
         </p>
       </div>
     </main>

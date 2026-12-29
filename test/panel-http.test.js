@@ -103,6 +103,181 @@ async function bind(app, number, identity = number) {
   assert.equal(result.value.status, 'bound');
 }
 
+const phoneInput = { countrycode: '1', phone: '2025550100' };
+const mockSession = {
+  ownAccount: true,
+  userId: '1000004',
+  cookie: 'MUSIC_U=offline; __csrf=mock; ignored=unused',
+};
+
+async function loginFixture(context, overrides = {}, origin) {
+  const calls = [];
+  const api = async (route, params) => {
+    calls.push(route);
+    if (overrides[route]) return overrides[route](params);
+    if (route === '/captcha/sent') {
+      assert.deepEqual(params, { phone: phoneInput.phone, ctcode: '1' });
+      return { code: 200, data: true };
+    }
+    if (route === '/login/cellphone') {
+      assert.deepEqual(params, { ...phoneInput, captcha: '001234' });
+      return { code: 200, cookie: mockSession.cookie };
+    }
+    assert.equal(route, '/user/account');
+    assert.equal(params.cookie, 'MUSIC_U=offline; __csrf=mock');
+    return { code: 200, profile: { userId: 1000004, nickname: '演示用户' } };
+  };
+  const app = await fixture(context, origin, { api });
+  const submit = async (operation, body, id = 4) => {
+    const response = await app.request('/accounts/account' + id + '/' + operation, 'POST', body);
+    assert.doesNotMatch(
+      JSON.stringify(response.value),
+      /2025550100|001234|MUSIC_U|offline|__csrf|1000004/,
+    );
+    return response;
+  };
+  const send = async () => {
+    const result = await submit('sms', phoneInput);
+    assert.equal(result.status, 200);
+    return { ...phoneInput, ticket: result.value.ticket, captcha: '001234' };
+  };
+  const file = path.join(path.dirname(app.sourceFile), 'accounts.json');
+  return { ...app, calls, submit, send, file };
+}
+
+test('短信绑定扩展账号，只保存核验过的身份与必要登录字段，重登保留备注', async (context) => {
+  const app = await loginFixture(context);
+  assert.equal((await app.submit('sms', phoneInput)).status, 401);
+  await app.login();
+  assert.equal((await app.submit('sms', { phone: 'bad' })).status, 400);
+  assert.deepEqual(app.calls, []);
+  const input = await app.send();
+  assert.equal((await app.submit('sms', phoneInput, 1)).status, 429);
+  assert.equal((await app.submit('poll', input)).value.status, 'expired');
+  assert.equal((await app.submit('sms/confirm', input, 1)).status, 409);
+  assert.equal((await app.submit('sms/confirm', { ...input, phone: '2025550101' })).status, 400);
+  assert.equal((await app.submit('sms/confirm', { ...input, captcha: 1234 })).status, 400);
+  assert.equal((await app.submit('sms/confirm', input)).value.status, 'bound');
+  assert.equal((await app.submit('sms/confirm', input)).status, 409);
+  assert.deepEqual(app.calls, ['/captcha/sent', '/login/cellphone', '/user/account']);
+  await app.request('/accounts/account4', 'PUT', { remark: '出行' });
+  assert.equal((await app.submit('session', mockSession)).status, 200);
+  const saved = fs.readFileSync(app.file, 'utf8');
+  assert.doesNotMatch(saved, /2025550100|001234|unused|captcha|ticket/);
+  assert.equal(JSON.parse(saved).accounts[0].remark, '出行');
+  assert.doesNotMatch(
+    JSON.stringify((await app.request('/overview')).value),
+    /2025550100|001234|offline|1000004/,
+  );
+});
+
+test('短信票据绑定管理会话，取消、登出与过期均不能继续登录', async (context) => {
+  const app = await loginFixture(context);
+  await app.login();
+  const first = await app.send();
+  await app.submit('cancel', { ticket: first.ticket });
+  assert.equal((await app.submit('sms/confirm', first)).status, 409);
+  app.advance(61000);
+  const second = await app.send();
+  await app.request('/logout', 'POST');
+  await app.login();
+  assert.equal((await app.submit('sms/confirm', second)).status, 409);
+  app.advance(61000);
+  const third = await app.send();
+  app.advance(300000);
+  assert.equal((await app.submit('sms/confirm', third)).status, 409);
+  assert.equal((await app.submit('sms', phoneInput)).status, 429);
+  assert.deepEqual(app.calls, Array(3).fill('/captcha/sent'));
+  assert.ok(!fs.existsSync(app.file));
+});
+
+test('验证码失败次数有限，遇到上游限流暂停，不回显上游信息', async (context) => {
+  let code = 503;
+  const app = await loginFixture(context, {
+    '/login/cellphone': () => ({ code, message: mockSession.cookie }),
+  });
+  await app.login();
+  const input = await app.send();
+  for (const status of [422, 422, 409, 409])
+    assert.equal((await app.submit('sms/confirm', input)).status, status);
+  assert.equal(app.calls.length, 4);
+  app.advance(61000);
+  code = 429;
+  const again = await app.send();
+  assert.equal((await app.submit('sms/confirm', again)).status, 429);
+  assert.equal((await app.submit('session', mockSession)).status, 429);
+  assert.equal((await app.submit('sms/confirm', again)).status, 409);
+  assert.ok(!fs.existsSync(app.file));
+});
+
+test('本人 CK 导入必须确认、比对 UID、去重，错误输入不写入也不泄露', async (context) => {
+  const app = await loginFixture(context);
+  await app.login();
+  for (const invalid of [
+    { ownAccount: false },
+    { userId: [] },
+    { cookie: 'other=value' },
+    { cookie: 'MUSIC_U=a; MUSIC_U=b' },
+    { cookie: 'MUSIC_U=a' + String.fromCharCode(10) + 'b' },
+  ]) {
+    assert.equal((await app.submit('session', { ...mockSession, ...invalid })).status, 400);
+  }
+  assert.deepEqual(app.calls, []);
+  const wrong = { ...mockSession, userId: '1000005' };
+  assert.equal((await app.submit('session', wrong)).status, 422);
+  assert.ok(!fs.existsSync(app.file));
+  assert.equal((await app.submit('session', mockSession)).status, 200);
+  assert.equal((await app.submit('session', wrong)).status, 409);
+  assert.equal((await app.submit('session', mockSession, 2)).status, 409);
+  assert.equal(JSON.parse(fs.readFileSync(app.file, 'utf8')).accounts.length, 1);
+});
+
+test('短信验证过程中撤销票据，迟到的响应不能核验或绑定账号', async (context) => {
+  const started = Promise.withResolvers();
+  const result = Promise.withResolvers();
+  const app = await loginFixture(context, {
+    '/login/cellphone': () => {
+      started.resolve();
+      return result.promise;
+    },
+  });
+  await app.login();
+  const input = await app.send();
+  const pending = app.submit('sms/confirm', input);
+  await started.promise;
+  assert.equal((await app.submit('sms/confirm', input)).status, 409);
+  await app.submit('cancel', { ticket: input.ticket });
+  result.resolve({ code: 200, cookie: mockSession.cookie });
+  assert.equal((await pending).status, 409);
+  assert.deepEqual(app.calls, ['/captcha/sent', '/login/cellphone']);
+  assert.ok(!fs.existsSync(app.file));
+});
+
+test('跨方式重登核对原身份，过期列表和不匹配账号均不会覆盖绑定', async (context) => {
+  let userId = 1000004;
+  const app = await loginFixture(context, {
+    '/user/account': () => ({ code: 200, profile: { userId } }),
+  });
+  await app.login();
+  const { accountsRevision } = (await app.request('/overview')).value;
+  assert.equal((await app.submit('session', { ...mockSession, accountsRevision })).status, 200);
+  const original = fs.readFileSync(app.file, 'utf8');
+  assert.equal((await app.submit('sms', { ...phoneInput, accountsRevision })).status, 409);
+  userId = 1000005;
+  const input = await app.send();
+  assert.equal((await app.submit('sms/confirm', input)).status, 409);
+  assert.equal((await app.submit('sms/confirm', input)).status, 409);
+  assert.equal(fs.readFileSync(app.file, 'utf8'), original);
+});
+
+test('非回环 HTTP 不允许提交手机或 CK', async (context) => {
+  const app = await loginFixture(context, {}, 'http://panel.example');
+  await app.login();
+  assert.equal((await app.submit('sms', phoneInput)).status, 403);
+  assert.equal((await app.submit('session', mockSession)).status, 403);
+  assert.deepEqual(app.calls, []);
+});
+
 test('扩展扫码位置、备注保留、独立签到账本和按账号历史', async (context) => {
   const app = await fixture(context);
   await app.login();

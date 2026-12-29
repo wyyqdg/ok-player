@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   CheckCheck,
   FileInput,
+  ListChecks,
   LoaderCircle,
   Plus,
   Pencil,
@@ -16,6 +17,7 @@ import { Dialog, Notice } from '../components/Frame';
 import { localTime } from '../display';
 import { Workers } from '../components/RunActions';
 import { AccountLogin } from '../components/AccountLogin';
+import { AccountTasks } from '../components/AccountTasks';
 
 function describe(entry: Account) {
   return {
@@ -154,6 +156,7 @@ export function Accounts(props: PanelProps) {
   const [login, setLogin] = useState<(Slot & { revision: string }) | null>(null);
   const [remove, setRemove] = useState<(Slot & { revision: string }) | null>(null);
   const [editing, setEditing] = useState<(Slot & { revision: string }) | null>(null);
+  const [inspecting, setInspecting] = useState<(Slot & { revision: string }) | null>(null);
   const [remark, setRemark] = useState('');
   const next = describe(
     data.accounts.find((entry) => !entry.bound) ?? { id: data.nextAccountId, bound: false },
@@ -161,7 +164,10 @@ export function Accounts(props: PanelProps) {
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
   const [issue, setIssue] = useState('');
-  const locked = data.latest?.status === 'running' || data.workers.some((worker) => worker.running);
+  const locked = data.latest?.status === 'running';
+  const playing = data.workers
+    .filter((worker) => worker.running)
+    .flatMap((worker) => worker.slots ?? []);
   const disabled = Boolean(locked || busy);
   const bound = useCallback(() => {
     setLogin(null);
@@ -206,7 +212,7 @@ export function Accounts(props: PanelProps) {
         {data.canImport && (
           <button
             className="button"
-            disabled={disabled}
+            disabled={disabled || playing.length > 0}
             onClick={() =>
               perform(
                 'import',
@@ -223,10 +229,17 @@ export function Accounts(props: PanelProps) {
           </button>
         )}
       </div>
-      {locked && (
+      {locked ? (
         <Notice>
-          总控或后台播放正在运行。请先在<a href="#home">总控概览</a>停止运行中的任务，再修改账号。
+          总控正在运行。请等待完成或在<a href="#home">总控概览</a>停止任务，再修改账号。
         </Notice>
+      ) : (
+        playing.length > 0 && (
+          <Notice>
+            正在播放的账号暂时锁定。可继续添加和管理其他账号，或在<a href="#home">总控概览</a>
+            切换播放。
+          </Notice>
+        )
       )}
       <Workers {...props} />
       {issue && <Notice kind="error">{issue}</Notice>}
@@ -234,6 +247,7 @@ export function Accounts(props: PanelProps) {
       <div className="accounts-grid">
         {data.accounts.map((entry) => {
           const slot = describe(entry);
+          const unavailable = disabled || playing.includes(slot.id);
           const plan = data.schedules.find((item) => item.accountId === entry.id);
           const inUse = data.schedules.some(
             (item) => item.enabled && (item.accountId === slot.id || item.pair.includes(slot.id)),
@@ -248,7 +262,13 @@ export function Accounts(props: PanelProps) {
                     (entry?.needsCheck ? 'failed' : entry?.bound ? 'completed' : 'cancelled')
                   }
                 >
-                  {entry?.needsCheck ? '核验未通过' : entry?.bound ? '已绑定' : '未绑定'}
+                  {playing.includes(slot.id)
+                    ? '播放中'
+                    : entry?.needsCheck
+                      ? '核验未通过'
+                      : entry?.bound
+                        ? '已绑定'
+                        : '未绑定'}
                 </span>
               </div>
               <div>
@@ -269,7 +289,7 @@ export function Accounts(props: PanelProps) {
                     <p>上次核验：{localTime(entry.verifiedAt, '暂无记录')}</p>
                     <button
                       className="link-button"
-                      disabled={disabled}
+                      disabled={unavailable}
                       onClick={() => {
                         setIssue('');
                         setEditing({ ...slot, revision: data.accountsRevision });
@@ -289,7 +309,7 @@ export function Accounts(props: PanelProps) {
               </div>
               <button
                 className={'button ' + (entry?.bound ? '' : 'primary')}
-                disabled={disabled}
+                disabled={unavailable}
                 onClick={() => {
                   setIssue('');
                   setMessage('');
@@ -300,10 +320,20 @@ export function Accounts(props: PanelProps) {
                 {entry?.bound ? '重新登录 ' + slot.symbol : '绑定 ' + slot.symbol}
               </button>
               {entry?.bound && (
+                <button
+                  className="button"
+                  disabled={disabled}
+                  onClick={() => setInspecting({ ...slot, revision: data.accountsRevision })}
+                >
+                  <ListChecks size={17} />
+                  查看任务清单
+                </button>
+              )}
+              {entry?.bound && (
                 <div className="actions between">
                   <button
                     className="button small"
-                    disabled={disabled}
+                    disabled={unavailable}
                     onClick={() =>
                       perform(slot.id, async () => {
                         await api.verify(slot.id);
@@ -320,7 +350,7 @@ export function Accounts(props: PanelProps) {
                   </button>
                   <button
                     className="button small danger"
-                    disabled={disabled || inUse}
+                    disabled={unavailable || inUse}
                     onClick={() => setRemove({ ...slot, revision: data.accountsRevision })}
                   >
                     <Unlink2 size={15} />
@@ -352,6 +382,9 @@ export function Accounts(props: PanelProps) {
             : '如需从旧版批量迁移，请在服务器配置 PROJECT_ACCOUNTS_FILE。'}
         </p>
       </section>
+      {inspecting && inspecting.revision === data.accountsRevision && (
+        <AccountTasks id={inspecting.id} close={() => setInspecting(null)} />
+      )}
       {editing && (
         <Dialog
           title={'编辑备注 · ' + editing.symbol}

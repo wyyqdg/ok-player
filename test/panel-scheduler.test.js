@@ -13,6 +13,45 @@ const { RateLimitError, StateError } = require('../lib/task-runtime');
 const daily = { enabled: true, time: '08:30', profile: 'signin' };
 const success = { status: 'completed', message: '执行结束' };
 
+test('独立计划按 A4、A5、A6 分时播放，重启保留自动换号授权，默认不接替', async (context) => {
+  const runs = [];
+  const ids = ['account4', 'account5', 'account6'];
+  const data = fixture(
+    context,
+    async ({ selected, autoSwitch }) => {
+      runs.push([selected[0].slot, autoSwitch]);
+      return success;
+    },
+    ids,
+  );
+  assert.throws(
+    () => data.controller.configure({ ...daily, accountId: ids[0], autoSwitch: true }),
+    /自动换号/,
+  );
+  for (const [index, accountId] of ids.entries()) {
+    data.controller.configure({
+      ...daily,
+      accountId,
+      profile: 'solo',
+      time: '08:3' + index,
+      autoSwitch: index ? true : undefined,
+    });
+  }
+  data.restart();
+  for (const index of ids.keys()) {
+    data.set('2026-12-06T00:3' + index + ':00Z');
+    data.controller.tick();
+    await data.controller.wait();
+  }
+  assert.deepEqual(runs, [
+    ['account4', false],
+    ['account5', true],
+    ['account6', true],
+  ]);
+  data.controller.configure({ ...daily, accountId: ids[1], profile: 'solo' });
+  assert.equal(data.controller.plan(data.now(), ids[1]).autoSwitch, false);
+});
+
 function fixture(context, run = async () => success, ids = ['account3']) {
   let clock = new Date('2026-12-06T00:00:00Z');
   const now = () => clock;

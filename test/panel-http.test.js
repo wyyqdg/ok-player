@@ -35,6 +35,8 @@ async function fixture(context, origin, options = {}) {
         return { code: 200, signed: true, taskSign: { code: 200 }, checkinDetail: { code: 200 } };
       case '/listentogether/status':
         return { code: 200, data: { roomInfo: null } };
+      case '/yunbei/tasks':
+        return { code: 200, data: [] };
       default:
         return { code: 200 };
     }
@@ -144,6 +146,110 @@ async function loginFixture(context, overrides = {}, origin) {
   const file = path.join(path.dirname(app.sourceFile), 'accounts.json');
   return { ...app, calls, submit, send, file };
 }
+
+test('按账号读取任务清单：身份验证、分组、部分不可用和限流，不提交任务动作', async (context) => {
+  let limited = false;
+  const app = await loginFixture(context, {
+    '/rep/ugc/user/get': () => ({ code: 200, data: { signed: 1 } }),
+    '/rep/ugc/user/vip': () => ({ code: 200, data: { status: '20' } }),
+    '/musician/tasks': () => ({
+      code: 200,
+      data: {
+        list: [
+          { taskTitle: '发布图片笔记', status: 10 },
+          { taskName: '签到', userMissionId: 53, status: 20, period: 1 },
+          { taskName: 'MUSIC_U=offline', status: 100 },
+        ],
+      },
+    }),
+    '/musician/tasks/new': () => ({ code: limited ? 429 : 403, message: 'offline' }),
+    '/musician/vip/tasks': () => ({
+      code: 200,
+      data: { tasks: [{ name: '音乐人权益', missionStatus: 100 }] },
+    }),
+    '/vip/tasks/v1': () => ({ code: 200, data: { tasks: [{ name: '会员任务' }] } }),
+    '/vip/tasks': () => ({ code: 200, data: [] }),
+    '/yunbei/tasks': () => ({
+      code: 200,
+      data: [{ completed: true, userTaskId: 72, taskName: '听歌' }],
+    }),
+    '/yunbei/tasks/todo': () => ({ code: 200, data: [{ taskName: '发布图文笔记' }] }),
+    '/yunbei/task/list/v1': () => ({ code: 200, data: { times: 2 } }),
+  });
+  const route = '/accounts/account4/tasks';
+  assert.equal((await app.request(route)).status, 401);
+  await app.login();
+  assert.equal((await app.request(route)).status, 404);
+  assert.equal((await app.submit('session', mockSession)).status, 200);
+  app.calls.length = 0;
+  assert.equal((await app.request(route + '?group=constructor')).status, 400);
+  const musician = await app.request(route);
+  assert.equal(musician.status, 200);
+  assert.doesNotMatch(JSON.stringify(musician.value), /MUSIC_U|offline|userMissionId|1000004/);
+  const [cycle, stages, rights] = musician.value;
+  assert.match(cycle.rows[0].detail, /App/);
+  assert.deepEqual(
+    cycle.rows.map((row) => row.state),
+    ['pending', 'ready', 'sent'],
+  );
+  assert.match(stages.issue, /无法读取/);
+  assert.equal(rights.rows[0].state, 'done');
+  const vip = await app.request(route + '?group=vip');
+  assert.equal(vip.value[0].rows[0].name, '会员任务');
+  assert.deepEqual(vip.value[1].rows, []);
+  const yunbei = await app.request(route + '?group=yunbei');
+  assert.equal(yunbei.value[0].rows[0].state, 'ready');
+  assert.match(yunbei.value[1].rows[0].detail, /App/);
+  assert.match(yunbei.value[2].rows[0].name, /2 次/);
+  const editor = await app.request(route + '?group=editor');
+  assert.equal(editor.value[0].rows[0].state, 'done');
+  assert.match(editor.value[1].rows[0].detail, /达到领取条件/);
+  assert.deepEqual(app.calls, [
+    '/user/account',
+    '/musician/tasks',
+    '/musician/tasks/new',
+    '/musician/vip/tasks',
+    '/user/account',
+    '/vip/tasks/v1',
+    '/vip/tasks',
+    '/user/account',
+    '/yunbei/tasks',
+    '/yunbei/tasks/todo',
+    '/yunbei/task/list/v1',
+    '/user/account',
+    '/rep/ugc/user/get',
+    '/rep/ugc/user/vip',
+  ]);
+  limited = true;
+  assert.equal((await app.request(route)).status, 429);
+  assert.equal(app.calls.at(-1), '/musician/tasks/new');
+});
+
+test('查询期间解绑账号会丢弃在途响应，不再访问后续清单', async (context) => {
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const app = await loginFixture(context, {
+    '/musician/tasks': () => {
+      started.resolve();
+      return response.promise;
+    },
+  });
+  await app.login();
+  assert.equal((await app.submit('session', mockSession)).status, 200);
+  const route = '/accounts/account4/tasks';
+  const pending = app.request(route);
+  await started.promise;
+  try {
+    assert.equal((await app.request(route)).status, 409);
+    assert.equal((await app.request('/accounts/account4', 'DELETE')).status, 200);
+  } finally {
+    response.resolve({ code: 200, data: { list: [{ name: '过期任务' }] } });
+  }
+  const result = await pending;
+  assert.equal(result.status, 409);
+  assert.doesNotMatch(JSON.stringify(result.value), /过期任务/);
+  assert.equal(app.calls.at(-1), '/musician/tasks');
+});
 
 test('短信绑定扩展账号，只保存核验过的身份与必要登录字段，重登保留备注', async (context) => {
   const app = await loginFixture(context);
@@ -379,6 +485,60 @@ test('旧根目录快照只由同一身份复用，跨窗口旧选择不能操�
     409,
   );
   assert.equal(calls.filter((route) => route === '/daily_signin').length, 1);
+});
+
+test('单独选择第六个账号核验私人 FM，无需搭档、不签到也不启动进程', async (context) => {
+  const readdir = fs.readdirSync;
+  context.mock.method(fs, 'readdirSync', (directory, ...args) =>
+    directory === '/proc' ? [] : readdir.call(fs, directory, ...args),
+  );
+  const app = await fixture(context, undefined, { supportsPlayback: true });
+  await app.login();
+  for (const slot of [1, 2, 3, 4, 5, 6]) await bind(app, slot);
+  app.calls.length = 0;
+  const request = { mode: 'check', profile: 'solo', accountIds: ['account6'], pair: [] };
+  const { accountsRevision } = (await app.request('/overview')).value;
+  for (const invalid of [
+    { accountIds: ['account4', 'account5'] },
+    { pair: ['account4', 'account5'] },
+    { replaceWorker: 'expired' },
+    { mode: 'run', autoSwitch: true },
+  ])
+    assert.equal(
+      (await app.request('/runs', 'POST', { ...request, accountsRevision, ...invalid })).status,
+      400,
+    );
+  assert.equal(
+    (await app.request('/runs', 'POST', { ...request, mode: 'run', replaceWorker: 'expired' }))
+      .status,
+    409,
+  );
+  assert.equal((await app.request('/runs', 'POST', request)).status, 202);
+  await app.panel.controller.wait();
+  assert.deepEqual(app.calls, ['/user/account', '/yunbei/tasks']);
+  const overview = (await app.request('/overview')).value;
+  assert.equal(overview.latest.accountId, 'account6');
+  assert.equal(overview.latest.stages['private-fm'].status, 'pending');
+  assert.deepEqual(overview.latest.pair, []);
+  assert.ok(overview.workers.every((worker) => !worker.running));
+});
+
+test('不支持播放的服务拒绝独立播放和启用定时换号', async (context) => {
+  const app = await fixture(context, undefined, { supportsPlayback: false });
+  await app.login();
+  await bind(app, 3);
+  assert.equal((await app.request('/runs', 'POST', { mode: 'run', profile: 'solo' })).status, 422);
+  assert.equal(
+    (
+      await app.request('/schedule', 'PUT', {
+        enabled: true,
+        time: '09:00',
+        profile: 'solo',
+        autoSwitch: true,
+      })
+    ).status,
+    422,
+  );
 });
 
 test('仅一起听只读模式核验两位搭档，不提交签到或启动进程', async (context) => {

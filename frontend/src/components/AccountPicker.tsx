@@ -1,4 +1,4 @@
-import { accountLabel, playback, symbolFor, type Overview, type Profile } from '../types';
+import { accountLabel, paired, symbolFor, type Overview, type Profile } from '../types';
 
 export function PairPicker({
   data,
@@ -6,6 +6,7 @@ export function PairPicker({
   accountId,
   pair,
   onChange,
+  onSwap,
   disabled,
 }: {
   data: Overview;
@@ -13,9 +14,10 @@ export function PairPicker({
   accountId: string;
   pair: string[];
   onChange: (value: string[]) => void;
+  onSwap?: () => void;
   disabled: boolean;
 }) {
-  if (!playback(profile)) return null;
+  if (!paired(profile)) return null;
   return (
     <div className="pair-fields">
       {['一起听房主', '一起听成员'].map((label, index) => {
@@ -51,12 +53,15 @@ export function PairPicker({
           </label>
         );
       })}
-      {profile === 'full' && (
+      {(profile === 'full' || onSwap) && (
         <button
           className="link-button"
           type="button"
-          disabled={disabled}
-          onClick={() => onChange([pair[1], pair[0]])}
+          disabled={
+            disabled ||
+            !pair.every((id) => data.accounts.some((entry) => entry.id === id && entry.bound))
+          }
+          onClick={onSwap ?? (() => onChange([pair[1], pair[0]]))}
         >
           交换房主与成员
         </button>

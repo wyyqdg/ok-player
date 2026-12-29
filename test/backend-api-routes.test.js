@@ -14,6 +14,25 @@ function routeFor(moduleName) {
   return `/${moduleName.replace(/_/g, '/')}`;
 }
 
+test('上游分享模块只传文字与资源，云豆、云贝按各自领取字段提交', async () => {
+  const captured = [];
+  const request = async (route, body) => {
+    captured.push([route, body]);
+    return { code: 200 };
+  };
+  await handlerFor('/share/resource')(
+    { type: 'noresource', msg: '离线核验', imgFile: 'unused' },
+    request,
+  );
+  await handlerFor('/musician/cloudbean/obtain')({ id: 23, period: 0 }, request);
+  await handlerFor('/yunbei/task/finish')({ userTaskId: 19, depositCode: '008' }, request);
+  assert.deepEqual(captured, [
+    ['/api/share/friends/resource', { type: 'noresource', msg: '离线核验', id: '' }],
+    ['/api/nmusician/workbench/mission/reward/obtain/new', { userMissionId: 23, period: 0 }],
+    ['/api/usertool/task/point/receive', { userTaskId: 19, depositCode: '008' }],
+  ]);
+});
+
 test('音乐人阶段任务路由使用精确路径和 weapi 加密', async () => {
   let captured;
   const response = { code: 200, data: { list: [] } };
@@ -187,6 +206,7 @@ test('签到和只读核验所用上游路径都存在', () => {
     'daily-ctl.js',
     'lib/task-runtime.js',
     'lib/panel/bindings.js',
+    'lib/panel/tasks.js',
     'lib/playback-checks.js',
     'lib/a3-playback.js',
     'lib/together-playback.js',

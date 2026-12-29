@@ -215,6 +215,121 @@ test('音乐人签到和任务阶段共用周期规则，未知周期不提交�
   ]);
 });
 
+test('音乐人签到不按名称抢领，周期只领 20，同日 100 能结清对应回执', async (context) => {
+  const { options, calls } = fixture(context);
+  const claims = [];
+  let settled = false;
+  const api = async (route, params) => {
+    if (route === '/musician/tasks') {
+      calls.push(route);
+      const list = [0, '10', 100, undefined, settled ? '100' : '20'].map((status, index) => ({
+        description: '签到',
+        userMissionId: index + 1,
+        status,
+        period: 1,
+      }));
+      return { code: 200, data: { list } };
+    }
+    if (route === '/musician/cloudbean/obtain') claims.push([params.id, params.period]);
+    return options.api(route, params);
+  };
+  const config = { ...options, api, profile: 'rewards' };
+  const first = await runDaily(config);
+  assert.equal(calls.filter((route) => route === '/musician/tasks').length, 1);
+  assert.equal(first.details.stages.signin.status, 'completed');
+  assert.equal(first.details.stages['musician-rewards'].details.items[2].status, 'completed');
+  settled = true;
+  const second = await runDaily(config);
+  assert.equal(second.details.stages['musician-rewards'].details.unsettledClaims, undefined);
+  assert.deepEqual(claims, [[5, 1]]);
+});
+
+test('阶段任务不使用外层任务 ID，已发放、缺少证据和未完成的子项不提交', async (context) => {
+  const { options } = fixture(context);
+  const claims = [];
+  const api = async (route, params) => {
+    if (route === '/musician/tasks/new') {
+      const userStageTargetList = [
+        { status: 100, rewardType: 1 },
+        { status: 100, rewardType: 1, hasSendWorth: true },
+        { status: 100, rewardType: 1, hasSendWorth: 0 },
+        { status: 20, rewardType: 1, period: 0 },
+        { status: 10, rewardType: 1 },
+        { status: 100, rewardType: '0', hasSendWorth: false },
+      ].map((stage, index) => ({ ...stage, userMissionId: index + 1 }));
+      const list = [
+        { taskTitle: '发布图文笔记', period: 1, userMissionId: 900, userStageTargetList },
+        { status: 100, period: 1, userMissionId: 901 },
+        { status: 20, period: 1, userMissionId: 902, userStageTargetList: [] },
+      ];
+      return { code: 200, data: { list } };
+    }
+    if (route === '/musician/cloudbean/obtain') claims.push([params.id, params.period]);
+    return options.api(route, params);
+  };
+  const result = await runDaily({ ...options, api, profile: 'rewards' });
+  const items = result.details.stages['musician-rewards'].details.items;
+  assert.equal(items.length, 8);
+  assert.match(items[4].reason, /App/);
+  assert.deepEqual(claims, [
+    [3, 1],
+    [4, 0],
+  ]);
+});
+
+test('周期与阶段、云贝重复行出现同周期已发放证据时不再提交', async (context) => {
+  const { options, calls } = fixture(context);
+  const api = async (route, params) => {
+    if (route === '/musician/tasks')
+      return { code: 200, data: [{ userMissionId: 12, status: 20, period: 1 }] };
+    if (route === '/musician/tasks/new')
+      return {
+        code: 200,
+        data: {
+          tasks: [
+            { userStageTargetList: [{ userMissionId: '12', hasSendWorth: true, period: 'DAY' }] },
+          ],
+        },
+      };
+    if (route === '/yunbei/tasks')
+      return {
+        code: 200,
+        data: [
+          { userTaskId: 7, completed: true },
+          { userTaskId: 7, hasSendWorth: '1' },
+        ],
+      };
+    return options.api(route, params);
+  };
+  const result = await runDaily({ ...options, api, profile: 'rewards' });
+  assert.equal(result.status, 'completed');
+  assert.ok(!calls.includes('/musician/cloudbean/obtain'));
+  assert.ok(!calls.includes('/yunbei/task/finish'));
+});
+
+test('云贝只透传合格任务的存入码，格式异常不猜参数', async (context) => {
+  const { options } = fixture(context);
+  const claims = [];
+  const api = async (route, params) => {
+    if (route === '/yunbei/tasks')
+      return {
+        code: 200,
+        data: ['008', {}, undefined].map((depositCode, index) => ({
+          completed: true,
+          userTaskId: index + 1,
+          depositCode,
+        })),
+      };
+    if (route === '/yunbei/task/finish') claims.push([params.userTaskId, params.depositCode]);
+    return options.api(route, params);
+  };
+  await runDaily({ ...options, api, profile: 'rewards' });
+  assert.deepEqual(claims, [
+    [1, '008'],
+    [3, undefined],
+  ]);
+});
+
 test('云贝排除一次性、未完成、未知周期及已发放任务；内部失败码不会判成受理', async (context) => {
   const { options } = fixture(context);
   const claims = [];

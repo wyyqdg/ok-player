@@ -7,10 +7,12 @@ import { Dialog, Notice } from './Frame';
 export function StopButton({
   runId,
   worker,
+  instance,
   refresh,
 }: {
   runId?: number;
   worker?: string;
+  instance?: string;
   refresh: PanelProps['refresh'];
 }) {
   const [confirming, setConfirming] = useState(false);
@@ -21,7 +23,7 @@ export function StopButton({
     setBusy(true);
     setError('');
     try {
-      if (worker) await api.stopWorker(worker);
+      if (worker) await api.stopWorker(worker, instance);
       else if (runId) await api.stop(runId);
       setConfirming(false);
       await refresh();
@@ -87,14 +89,14 @@ export function Workers({ data, refresh }: PanelProps) {
           : '关闭页面或关闭计划不会中断播放。'}
       </p>
       {active.map((worker) => (
-        <div className="row between" key={worker.kind}>
+        <div className="row between" key={worker.instance ?? worker.kind}>
           <span className="row">
             <span className="signal-dot" />
             {worker.slots?.map(symbolFor).join(' / ')}{' '}
             {worker.kind === 'a3' ? '私人 FM / 随机播放' : '一起听'}
           </span>
           {data.latest?.status !== 'running' && (
-            <StopButton worker={worker.kind} refresh={refresh} />
+            <StopButton worker={worker.kind} instance={worker.instance} refresh={refresh} />
           )}
         </div>
       ))}

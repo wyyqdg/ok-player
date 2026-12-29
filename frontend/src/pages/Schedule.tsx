@@ -5,6 +5,7 @@ import {
   profiles,
   requirements,
   playback,
+  switchable,
   defaultAccount,
   defaultPair,
   accountLabel,
@@ -17,7 +18,7 @@ import { PairPicker } from '../components/AccountPicker';
 import { Notice, StateTag } from '../components/Frame';
 import { fullTime, localTime } from '../display';
 
-type Draft = Pick<Schedule, 'time' | 'profile' | 'enabled' | 'revision' | 'pair'> & {
+type Draft = Pick<Schedule, 'time' | 'profile' | 'enabled' | 'revision' | 'pair' | 'autoSwitch'> & {
   accountsRevision: string;
 };
 export function ScheduleForm({ data, refresh }: PanelProps) {
@@ -42,12 +43,13 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
         </button>
       </section>
     );
-  const { time, profile, enabled, revision, pair } = draft ?? schedule;
+  const { time, profile, enabled, revision, pair, autoSwitch = false } = draft ?? schedule;
   const accountsRevision = draft?.accountsRevision ?? data.accountsRevision;
   const conflict =
     !saving && (revision !== schedule.revision || accountsRevision !== data.accountsRevision);
   const changed =
     enabled !== schedule.enabled ||
+    autoSwitch !== Boolean(schedule.autoSwitch) ||
     profile !== schedule.profile ||
     time !== schedule.time ||
     pair.join() !== schedule.pair.join();
@@ -55,7 +57,7 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
   function update(partial: Partial<Draft>) {
     setError('');
     setNotice('');
-    setDraft({ time, profile, enabled, revision, pair, accountsRevision, ...partial });
+    setDraft({ time, profile, enabled, revision, pair, accountsRevision, autoSwitch, ...partial });
   }
   function reset() {
     setDraft(null);
@@ -71,6 +73,7 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
     try {
       const saved = await api.saveSchedule({
         accountId,
+        ...(autoSwitch ? { autoSwitch } : {}),
         pair,
         enabled,
         time,
@@ -154,7 +157,7 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
           disabled={saving}
           onChange={(event) => {
             const next = event.target.value as Profile;
-            update({ profile: next, pair: defaultPair(data, next, accountId) });
+            update({ profile: next, pair: defaultPair(data, next, accountId), autoSwitch: false });
           }}
         >
           {Object.entries(profiles).map(([key, item]) => (
@@ -165,6 +168,27 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
         </select>
       </label>
       <p className="hint">{profiles[profile].hint}</p>
+      {switchable(profile) && (
+        <div className="stack">
+          <label className="row">
+            <input
+              type="checkbox"
+              checked={autoSwitch}
+              disabled={saving}
+              onChange={(event) => update({ autoSwitch: event.target.checked })}
+            />
+            到点自动切换播放账号
+          </label>
+          <p className="hint">
+            {autoSwitch
+              ? '到点核验新账号后，将停止原来的' +
+                profiles[profile].label +
+                '并切换，包括手动启动的播放。'
+              : '已有其他账号在同一模式播放时，不会自动接替。'}
+            不会停止另一种模式。
+          </p>
+        </div>
+      )}
       <PairPicker
         data={data}
         accountId={accountId}
@@ -232,6 +256,7 @@ export function SchedulePage(props: PanelProps) {
                     {symbolFor(plan.accountId)} · {profiles[plan.profile].label}
                   </b>
                   {plan.pair.length > 0 && <small> · {plan.pair.map(symbolFor).join(' → ')}</small>}
+                  {plan.autoSwitch && <small> · 自动换号</small>}
                   <br />
                   <small className="muted">下次运行：{localTime(plan.nextAt)}</small>
                 </span>

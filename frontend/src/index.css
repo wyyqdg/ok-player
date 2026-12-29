@@ -657,7 +657,7 @@ legend {
   background: #f2f4f9;
   border-radius: 12px;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   padding: 4px;
 }
 .profile-select label {
@@ -901,6 +901,43 @@ fieldset:disabled .profile-select label {
 }
 body:has(dialog[open]) {
   overflow: hidden;
+}
+.dialog:has(.task-sections) {
+  width: min(540px, calc(100vw - 32px));
+}
+.task-sections {
+  max-height: 48dvh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  padding-right: 5px;
+}
+.task-sections h3 {
+  font-size: 14px;
+  color: var(--muted);
+  background: var(--surface);
+  margin: 0;
+  padding: 8px 0;
+  position: sticky;
+  top: 0;
+}
+.task-entry {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.task-entry small {
+  color: var(--muted);
+}
+.task-entry span {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--amber);
+}
+.task-entry .sent,
+.task-entry .done {
+  color: var(--green);
+}
+.task-entry .ready {
+  color: var(--accent-dark);
 }
 .login-method {
   display: grid;
@@ -1269,7 +1306,13 @@ details[open] summary > svg {
 }
 @media (max-width: 500px) {
   .profile-select {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .profile-select label {
+    grid-column: span 2;
+  }
+  .profile-select label:nth-last-child(-n + 2) {
+    grid-column: span 3;
   }
   .page-head {
     margin-bottom: 0;

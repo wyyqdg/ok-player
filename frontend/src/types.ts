@@ -1,12 +1,24 @@
+export type TaskGroup = 'musician' | 'vip' | 'yunbei' | 'editor';
+export type TaskSection = {
+  title: string;
+  issue?: string;
+  rows: {
+    name: string;
+    state: 'sent' | 'ready' | 'pending' | 'manual' | 'done';
+    detail: string;
+  }[];
+};
+
 export type State =
   'completed' | 'failed' | 'pending' | 'running' | 'interrupted' | 'cancelled' | 'skipped';
-export type Profile = 'signin' | 'rewards' | 'full' | 'together';
+export type Profile = 'signin' | 'rewards' | 'full' | 'together' | 'solo';
 export type RunSource = 'manual' | 'scheduled';
 export interface Schedule {
   accountId: string;
   pair: string[];
   revision: number;
   enabled: boolean;
+  autoSwitch?: boolean;
   time: string;
   profile: Profile;
   nextAt: string | null;
@@ -53,7 +65,7 @@ export interface Overview {
   accountsRevision: string;
   canImport: boolean;
   supportsPlayback: boolean;
-  workers: { kind: string; running: boolean; slots?: string[] }[];
+  workers: { kind: string; running: boolean; slots?: string[]; instance?: string }[];
   latest: Run | null;
   executed: number | null;
   history: Omit<Run, 'stages'>[];
@@ -78,6 +90,10 @@ export interface PanelProps {
 export const profiles: Record<Profile, { label: string; hint: string }> = {
   signin: { label: '仅签到', hint: '为所选账号执行每日签到、VIP、云贝、成长值和音乐人签到。' },
   rewards: { label: '签到与领奖', hint: '在五项签到后，领取并核对音乐人和云贝奖励，不启动播放。' },
+  solo: {
+    label: '独立播放',
+    hint: '任选一个账号播放私人 FM，平台确认进度达标后转为随机播放。不签到、不领奖，也不需要一起听搭档。',
+  },
   full: {
     label: '完整总控',
     hint: '主账号签到、领奖、核验广告进度并启动私人 FM 和随机播放；另选两个账号一起听。',
@@ -108,7 +124,9 @@ export const stateLabels: Record<State, string> = {
   skipped: '无需执行',
 };
 export const symbolFor = (id: string) => id.replace('account', 'A');
-export const playback = (profile: Profile) => profile === 'full' || profile === 'together';
+export const switchable = (profile: Profile) => profile === 'solo' || profile === 'together';
+export const playback = (profile: Profile) => profile === 'full' || switchable(profile);
+export const paired = (profile: Profile) => profile === 'full' || profile === 'together';
 export function accountLabel(entry: Account) {
   return [
     symbolFor(entry.id),
@@ -119,7 +137,7 @@ export function defaultAccount(data: Overview) {
   return data.accounts.find((entry) => entry.bound)?.id ?? 'account3';
 }
 export function defaultPair(data: Overview, profile: Profile, accountId: string) {
-  if (!playback(profile)) return [];
+  if (!paired(profile)) return [];
   const options = data.accounts
     .filter((entry) => entry.id !== accountId)
     .sort((left, right) => Number(right.bound) - Number(left.bound));
@@ -130,8 +148,9 @@ export function requirements(data: Overview, profile: Profile, ids: string[], pa
   if (playback(profile) && !data.supportsPlayback)
     return '播放任务需要 Linux 服务器，当前可用仅签到或签到与领奖。';
   if (!ids.length) return '请至少选择一个执行账号。';
+  if (profile === 'solo' && (ids.length !== 1 || pair.length)) return '独立播放只需选择一个账号。';
   if (
-    playback(profile) &&
+    paired(profile) &&
     (ids.length !== 1 ||
       pair.length !== 2 ||
       pair.includes('') ||

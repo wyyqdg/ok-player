@@ -14,6 +14,7 @@ import {
   defaultAccount,
   defaultPair,
   playback,
+  switchable,
   symbolFor,
   profiles,
   requirements,
@@ -21,7 +22,7 @@ import {
   type PanelProps,
   type Profile,
 } from '../types';
-import { Notice, StageList, StateTag } from '../components/Frame';
+import { Dialog, Notice, StageList, StateTag } from '../components/Frame';
 import { localTime } from '../display';
 import { StopButton, Workers } from '../components/RunActions';
 import { ScheduleForm } from './Schedule';
@@ -48,6 +49,7 @@ function RunCard({ data, refresh }: PanelProps) {
   const [accountsRevision, setAccountsRevision] = useState(data.accountsRevision);
   const [pair, setPair] = useState<string[]>(initialPlan?.pair ?? []);
   const [pending, setPending] = useState<'check' | 'run' | null>(null);
+  const [confirm, setConfirm] = useState<{ instance: string; previous: string[] } | null>(null);
   const [issue, setIssue] = useState('');
   const { latest } = data;
   const running = latest?.status === 'running';
@@ -55,12 +57,41 @@ function RunCard({ data, refresh }: PanelProps) {
   const missing = requirements(data, profile, ids, pair);
   const stale = accountsRevision !== data.accountsRevision;
   const blocked = Boolean(pending || running || missing || stale);
-  async function start(mode: 'check' | 'run') {
+  const target = profile === 'solo' ? ids : pair;
+  const active = data.workers.filter((worker) => worker.running);
+  const kind = profile === 'solo' ? 'a3' : 'together';
+  const current = switchable(profile) ? active.find((worker) => worker.kind === kind) : undefined;
+  const replacement =
+    current?.slots && current.slots.join() !== target.join() ? current : undefined;
+  const conflict =
+    switchable(profile) &&
+    active.some(
+      (worker) => worker.kind !== kind && worker.slots?.some((id) => target.includes(id)),
+    );
+  const runIssue = conflict
+    ? '所选账号正在另一种模式播放，请先停止对应任务或换一个账号。'
+    : replacement && !replacement.instance
+      ? '旧版播放进程须先手动停止，再切换账号。'
+      : '';
+  async function start(mode: 'check' | 'run', instance?: string) {
     if (blocked) return;
+    if (mode === 'run') {
+      if (runIssue) return;
+      if (instance && instance !== replacement?.instance) {
+        setConfirm(null);
+        setIssue('后台播放已变化，请核对后重新选择。');
+        return;
+      }
+      if (!instance && replacement?.instance && replacement.slots) {
+        setConfirm({ instance: replacement.instance, previous: replacement.slots });
+        return;
+      }
+    }
+    setConfirm(null);
     setIssue('');
     setPending(mode);
     try {
-      await api.run(profile, mode, ids, pair, accountsRevision);
+      await api.run(profile, mode, ids, pair, accountsRevision, instance);
       await refresh();
     } catch (reason) {
       setIssue(failure(reason).message);
@@ -112,6 +143,16 @@ function RunCard({ data, refresh }: PanelProps) {
                   onChange={() => {
                     setIssue('');
                     const next = key as Profile;
+                    const playing = data.workers.find(
+                      (worker) =>
+                        worker.running && worker.kind === (next === 'solo' ? 'a3' : 'together'),
+                    )?.slots;
+                    if (switchable(next) && playing?.length) {
+                      setIds([playing[0]]);
+                      setPair(next === 'solo' ? [] : playing);
+                      setProfile(next);
+                      return;
+                    }
                     const primary = ids[0] ?? defaultAccount(data);
                     if (playback(next)) setIds([primary]);
                     setPair(defaultPair(data, next, primary));
@@ -132,7 +173,10 @@ function RunCard({ data, refresh }: PanelProps) {
           onChange={(value) => {
             setIssue('');
             setIds(value);
-            setPair(defaultPair(data, profile, value[0]));
+            if (profile === 'together')
+              setPair([value[0], pair[1] === value[0] ? pair[0] : pair[1]]);
+            else if (profile === 'full') setPair(pair.map((id) => (id === value[0] ? ids[0] : id)));
+            else setPair([]);
           }}
         />
         <PairPicker
@@ -141,8 +185,24 @@ function RunCard({ data, refresh }: PanelProps) {
           profile={profile}
           pair={pair}
           onChange={setPair}
+          onSwap={
+            profile === 'together'
+              ? () => {
+                  setIds([pair[1]]);
+                  setPair([pair[1], pair[0]]);
+                  setIssue('');
+                }
+              : undefined
+          }
           disabled={!!pending || running}
         />
+        {playback(profile) && !missing && !stale && (
+          <p className="hint">
+            {profile !== 'together' && '独立播放：' + symbolFor(ids[0])}
+            {profile === 'full' && ' · '}
+            {profile !== 'solo' && '房主：' + symbolFor(pair[0]) + ' · 成员：' + symbolFor(pair[1])}
+          </p>
+        )}
         {ids.length > 1 && (
           <p className="hint">
             按勾选顺序依次执行：{ids.map(symbolFor).join(' → ')}。每个账号单独记录结果。
@@ -171,6 +231,33 @@ function RunCard({ data, refresh }: PanelProps) {
           </Notice>
         )}
         {issue && <Notice kind="error">{issue}</Notice>}
+        {runIssue && !missing && !running && <Notice>{runIssue}</Notice>}
+        {confirm && (
+          <Dialog title="确认切换播放账号？" close={() => setConfirm(null)}>
+            <p>
+              {profiles[profile].label}：{confirm.previous.map(symbolFor).join(' / ')} →{' '}
+              {target.map(symbolFor).join(' / ')}
+            </p>
+            <p className="muted">
+              先核验新账号，再停止原播放。新任务启动失败时不会自动恢复原任务。另一种播放模式和定时计划不变。
+            </p>
+            {confirm.instance !== replacement?.instance || stale ? (
+              <Notice>账号或播放状态已变化，请取消后重新核对。</Notice>
+            ) : null}
+            <div className="actions end">
+              <button className="button" onClick={() => setConfirm(null)}>
+                取消
+              </button>
+              <button
+                className="button primary"
+                disabled={blocked || !!runIssue || confirm.instance !== replacement?.instance}
+                onClick={() => start('run', confirm.instance)}
+              >
+                确认切换
+              </button>
+            </div>
+          </Dialog>
+        )}
         <div className="actions">
           {running ? (
             <>
@@ -182,19 +269,27 @@ function RunCard({ data, refresh }: PanelProps) {
             </>
           ) : (
             <>
-              <button className="button primary" disabled={blocked} onClick={() => start('run')}>
+              <button
+                className="button primary"
+                disabled={blocked || !!runIssue}
+                onClick={() => start('run')}
+              >
                 {pending === 'run' ? (
                   <LoaderCircle className="spin" size={17} />
                 ) : (
                   <Play size={16} fill="currentColor" />
                 )}
-                {profile === 'signin'
-                  ? '立即签到'
-                  : profile === 'rewards'
-                    ? '签到并领奖'
-                    : profile === 'together'
-                      ? '启动一起听'
-                      : '运行完整总控'}
+                {replacement
+                  ? '切换播放账号'
+                  : profile === 'solo'
+                    ? '启动独立播放'
+                    : profile === 'signin'
+                      ? '立即签到'
+                      : profile === 'rewards'
+                        ? '签到并领奖'
+                        : profile === 'together'
+                          ? '启动一起听'
+                          : '运行完整总控'}
               </button>
               <button className="button" disabled={blocked} onClick={() => start('check')}>
                 {pending === 'check' ? (
@@ -209,7 +304,11 @@ function RunCard({ data, refresh }: PanelProps) {
         </div>
         <p className="hint fine">
           只读核验不会签到、领奖或启动播放。
-          {playback(profile) ? '后台播放需单独停止，更换组合前先停止现有播放。' : ''}
+          {profile === 'full'
+            ? '更换完整组合前先停止原播放，或分别使用独立播放和仅一起听切换。'
+            : switchable(profile)
+              ? '后台播放持续运行，换号前会要求确认。'
+              : ''}
         </p>
       </div>
     </section>

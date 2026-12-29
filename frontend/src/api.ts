@@ -54,7 +54,10 @@ export const api = {
   logout: () => call('/logout', { method: 'POST' }),
   overview: (signal?: AbortSignal) => call<Overview>('/overview', { signal }),
   saveSchedule: (
-    value: Pick<Schedule, 'accountId' | 'pair' | 'enabled' | 'time' | 'profile' | 'revision'> & {
+    value: Pick<
+      Schedule,
+      'accountId' | 'pair' | 'enabled' | 'time' | 'profile' | 'revision' | 'autoSwitch'
+    > & {
       accountsRevision: string;
     },
   ) => call<Schedule>('/schedule', { method: 'PUT', body: value }),
@@ -64,10 +67,11 @@ export const api = {
     accountIds: string[],
     pair: string[],
     accountsRevision: string,
+    replaceWorker?: string,
   ) =>
     call<{ id: number }>('/runs', {
       method: 'POST',
-      body: { profile, mode, accountIds, pair, accountsRevision },
+      body: { profile, mode, accountIds, pair, accountsRevision, replaceWorker },
     }),
   history: (accountId: string, signal: AbortSignal) =>
     call<Overview['history']>('/runs?accountId=' + encodeURIComponent(accountId), { signal }),
@@ -75,6 +79,8 @@ export const api = {
   getRun: (id: number, signal?: AbortSignal) =>
     call<import('./types').Run>('/runs/' + id, { signal }),
   routes: (signal?: AbortSignal) => call<Route[]>('/routes', { signal }),
+  tasks: (id: string, group: import('./types').TaskGroup, signal: AbortSignal) =>
+    call<import('./types').TaskSection[]>('/accounts/' + id + '/tasks?group=' + group, { signal }),
   sendSms: (id: string, accountsRevision: string, phone: string, countrycode: string) =>
     call<{ ticket: string; ttlMs: number; resendMs: number }>('/accounts/' + id + '/sms', {
       method: 'POST',
@@ -124,5 +130,6 @@ export const api = {
   remove: (id: string, accountsRevision: string) =>
     call('/accounts/' + id, { method: 'DELETE', body: { accountsRevision } }),
   importLocal: () => call<{ imported: number }>('/accounts/import', { method: 'POST' }),
-  stopWorker: (kind: string) => call('/workers/' + kind + '/stop', { method: 'POST' }),
+  stopWorker: (kind: string, instance?: string) =>
+    call('/workers/' + kind + '/stop', { method: 'POST', body: { instance } }),
 };

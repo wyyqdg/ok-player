@@ -424,9 +424,8 @@ legend {
   box-shadow: 0 5px 10px #4a4be82d;
 }
 .brand strong {
-  font-size: 21px;
+  font-size: 19px;
   line-height: 1.2;
-  letter-spacing: -0.045em;
 }
 .login-page {
   min-height: 100vh;
@@ -477,7 +476,16 @@ legend {
   overflow-y: auto;
 }
 .sidebar .brand {
-  margin-left: 12px;
+  gap: 8px;
+  margin-left: 4px;
+}
+.sidebar .brand-tile {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+.sidebar .brand strong {
+  font-size: 15px;
 }
 .side-caption {
   margin: 45px 14px 13px;
@@ -649,7 +657,7 @@ legend {
   background: #f2f4f9;
   border-radius: 12px;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   padding: 4px;
 }
 .profile-select label {
@@ -684,6 +692,48 @@ legend {
 }
 fieldset:disabled .profile-select label {
   cursor: not-allowed;
+}
+.account-choices {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(152px, 100%), 1fr));
+  max-height: 224px;
+  overflow-y: auto;
+  margin-bottom: 6px;
+}
+.account-choices label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 10px;
+  font-size: 13px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+.account-choices label.chosen {
+  background: #f1f2ff;
+  color: var(--accent-dark);
+  border-color: #c8c9ff;
+}
+.account-choices input {
+  margin: 0;
+  accent-color: var(--accent);
+  flex: none;
+}
+.account-choices span,
+.account-card h2,
+.slot-row b {
+  overflow-wrap: anywhere;
+}
+.pair-fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pair-fields .link-button {
+  justify-self: start;
 }
 .schedule .field + .hint {
   margin-top: -6px;
@@ -896,10 +946,12 @@ body:has(dialog[open]) {
 .filters {
   display: flex;
   gap: 12px;
+  flex-wrap: wrap;
 }
 .filters > select {
   width: auto;
   min-width: 124px;
+  max-width: min(220px, 100%);
 }
 .route-filters .input-wrap {
   flex: 1;
@@ -1187,6 +1239,9 @@ details[open] summary > svg {
   }
 }
 @media (max-width: 500px) {
+  .profile-select {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .page-head {
     margin-bottom: 0;
   }

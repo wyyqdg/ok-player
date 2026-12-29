@@ -9,7 +9,7 @@ const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
 const { createPanel } = require('../lib/panel/server');
 
-async function fixture(context, origin) {
+async function fixture(context, origin, options = {}) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ok-http-'));
   const sourceFile = path.join(stateDir, 'legacy.json');
   const secret = randomUUID();
@@ -33,11 +33,13 @@ async function fixture(context, origin) {
         };
       case '/vip/sign':
         return { code: 200, signed: true, taskSign: { code: 200 }, checkinDetail: { code: 200 } };
+      case '/listentogether/status':
+        return { code: 200, data: { roomInfo: null } };
       default:
         return { code: 200 };
     }
   };
-  const panel = createPanel({ stateDir, sourceFile, secret, now, api, origin });
+  const panel = createPanel({ stateDir, sourceFile, secret, now, api, origin, ...options });
   const server = panel.app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const base = 'http://127.0.0.1:' + server.address().port;
@@ -90,6 +92,204 @@ async function fixture(context, origin) {
     },
   };
 }
+
+async function bind(app, number, identity = number) {
+  app.qr.code = 803;
+  app.qr.slot = identity;
+  const route = '/accounts/account' + number;
+  const issued = await app.request(route + '/qr', 'POST');
+  assert.equal(issued.status, 200);
+  const result = await app.request(route + '/poll', 'POST', { ticket: issued.value.ticket });
+  assert.equal(result.value.status, 'bound');
+}
+
+test('扩展扫码位置、备注保留、独立签到账本和按账号历史', async (context) => {
+  const app = await fixture(context);
+  await app.login();
+  const { request, panel, calls } = app;
+  assert.equal((await request('/accounts/account9/qr', 'POST')).status, 409);
+  for (const number of [3, 1, 2, 4]) await bind(app, number);
+  const detail = async () => (await request('/overview')).value;
+  assert.equal((await detail()).nextAccountId, 'account5');
+  assert.equal((await request('/accounts/account4', 'PUT', { remark: '备用手机' })).status, 200);
+  assert.equal(
+    (await request('/accounts/account4', 'PUT', { remark: 'a'.repeat(33) })).status,
+    400,
+  );
+  await request('/accounts/account4/verify', 'POST');
+  await bind(app, 4);
+  assert.equal(
+    (await detail()).accounts.find((entry) => entry.id === 'account4').remark,
+    '备用手机',
+  );
+  const run = async (accountIds) => {
+    const result = await request('/runs', 'POST', { profile: 'signin', mode: 'run', accountIds });
+    await panel.controller.wait();
+    return result.status;
+  };
+  for (const invalid of [[], ['account4', 'account4'], ['../'], ['account1', 'account5'], [null]])
+    assert.ok([400, 422].includes(await run(invalid)));
+  assert.equal((await detail()).history.length, 0);
+  assert.equal(await run(['account4', 'account1', 'account3']), 202);
+  assert.deepEqual(
+    (await detail()).history.map((record) => record.accountId),
+    ['account3', 'account1', 'account4'],
+  );
+  assert.equal(await run(['account1', 'account4']), 202);
+  assert.equal(calls.filter((route) => route === '/daily_signin').length, 3);
+  const history = (await request('/runs?accountId=account4')).value;
+  assert.deepEqual(
+    history.map((record) => record.status),
+    ['completed', 'completed'],
+  );
+  assert.ok(history.every((record) => record.accountId === 'account4'));
+  await request('/accounts/account4', 'DELETE');
+  assert.equal((await request('/accounts/account4/qr', 'POST')).status, 409);
+  await bind(app, 5, 4);
+  await run(['account5']);
+  assert.equal(calls.filter((route) => route === '/daily_signin').length, 3);
+  await request('/accounts/account1', 'DELETE');
+  await bind(app, 1, 6);
+  await run(['account1']);
+  assert.equal(calls.filter((route) => route === '/daily_signin').length, 4);
+});
+
+test('旧根目录快照只由同一身份复用，跨窗口旧选择不能操作新身份', async (context) => {
+  const app = await fixture(context);
+  await app.login();
+  const { request, panel, sourceFile, calls } = app;
+  await bind(app, 3);
+  await bind(app, 1);
+  const accountsRevision = (await request('/overview')).value.accountsRevision;
+  const snapshot = {
+    version: 1,
+    profile: 'signin',
+    date: '2026-12-03',
+    accountIds: { account3: 1000003 },
+    signinItems: Object.fromEntries(
+      ['daily', 'vip', 'yunbei', 'growth', 'musician'].map((key) => [key, { status: 'completed' }]),
+    ),
+    claims: {},
+    stages: {},
+  };
+  const file = path.join(path.dirname(sourceFile), 'daily-state.json');
+  fs.writeFileSync(file, JSON.stringify(snapshot));
+  const body = {
+    mode: 'run',
+    profile: 'signin',
+    accountIds: ['account3', 'account1'],
+    accountsRevision,
+  };
+  assert.equal((await request('/runs', 'POST', body)).status, 202);
+  await panel.controller.wait();
+  assert.equal(calls.filter((route) => route === '/daily_signin').length, 1);
+  assert.equal(JSON.parse(fs.readFileSync(file)).accountIds.account3, 1000003);
+  await request('/accounts/account3', 'DELETE');
+  await bind(app, 3, 6);
+  assert.equal((await request('/runs', 'POST', body)).status, 409);
+  assert.equal(
+    (
+      await request('/schedule', 'PUT', {
+        enabled: true,
+        time: '08:30',
+        profile: 'signin',
+        accountsRevision,
+      })
+    ).status,
+    409,
+  );
+  assert.equal((await request('/accounts/account3', 'DELETE', { accountsRevision })).status, 409);
+  assert.equal(
+    (await request('/accounts/account3', 'PUT', { remark: '备注', accountsRevision })).status,
+    409,
+  );
+  assert.equal(calls.filter((route) => route === '/daily_signin').length, 1);
+});
+
+test('仅一起听只读模式核验两位搭档，不提交签到或启动进程', async (context) => {
+  const readdir = fs.readdirSync;
+  context.mock.method(fs, 'readdirSync', (directory, ...args) =>
+    directory === '/proc' ? [] : readdir.call(fs, directory, ...args),
+  );
+  const app = await fixture(context, undefined, { supportsPlayback: true });
+  await app.login();
+  await bind(app, 1);
+  await bind(app, 4);
+  app.calls.length = 0;
+  const response = await app.request('/runs', 'POST', {
+    mode: 'check',
+    profile: 'together',
+    accountIds: ['account4'],
+    pair: ['account4', 'account1'],
+  });
+  assert.equal(response.status, 202);
+  await app.panel.controller.wait();
+  assert.deepEqual(app.calls, [
+    '/user/account',
+    '/user/account',
+    '/listentogether/status',
+    '/listentogether/status',
+  ]);
+  const overview = (await app.request('/overview')).value;
+  assert.equal(overview.latest.stages.together.status, 'pending');
+  assert.ok(overview.workers.every((worker) => !worker.running));
+});
+
+test('完整总控可交换搭档，单独一起听只需两人；计划引用的成员不可解绑', async (context) => {
+  const selections = [];
+  const app = await fixture(context, undefined, {
+    supportsPlayback: true,
+    run: async ({ selected }) => {
+      selections.push(selected.map((entry) => [entry.id, entry.slot, entry.userId]));
+      return { status: 'completed', message: 'done' };
+    },
+  });
+  await app.login();
+  for (const number of [1, 2, 4]) await bind(app, number);
+  const { request, panel } = app;
+  const full = {
+    profile: 'full',
+    mode: 'run',
+    accountIds: ['account1'],
+    pair: ['account4', 'account2'],
+  };
+  for (const pair of [
+    ['account1', 'account2'],
+    ['account4', 'account4'],
+    ['account4'],
+    ['account3', 'account4'],
+  ])
+    assert.ok([400, 422].includes((await request('/runs', 'POST', { ...full, pair })).status));
+  assert.equal((await request('/runs', 'POST', full)).status, 202);
+  await panel.controller.wait();
+  assert.deepEqual(selections[0], [
+    ['account1', 'account4', 1000004],
+    ['account2', 'account2', 1000002],
+    ['account3', 'account1', 1000001],
+  ]);
+  const schedule = {
+    profile: 'together',
+    accountId: 'account2',
+    pair: ['account2', 'account4'],
+    time: '08:30',
+    enabled: true,
+    revision: 0,
+  };
+  assert.equal((await request('/schedule', 'PUT', schedule)).status, 200);
+  assert.equal((await request('/accounts/account4', 'DELETE')).status, 409);
+  assert.equal((await request('/accounts/account1', 'DELETE')).status, 200);
+  app.advance(900000);
+  panel.controller.tick();
+  await panel.controller.wait();
+  assert.deepEqual(selections[1], [
+    ['account1', 'account2', 1000002],
+    ['account2', 'account4', 1000004],
+  ]);
+  const overview = (await request('/overview')).value;
+  assert.deepEqual(overview.latest.pair, schedule.pair);
+  assert.equal(overview.schedule.enabled, false);
+  assert.equal(overview.schedules.find((plan) => plan.accountId === 'account2').enabled, true);
+});
 
 test('未登录不能控制面板，没有公开的原始 API，登出和过期会撤销访问', async (context) => {
   const app = await fixture(context);

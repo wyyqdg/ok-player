@@ -11,7 +11,10 @@ import {
 } from 'lucide-react';
 import { api, failure } from '../api';
 import {
-  accountMeta,
+  defaultAccount,
+  defaultPair,
+  playback,
+  symbolFor,
   profiles,
   requirements,
   stateLabels,
@@ -22,6 +25,7 @@ import { Notice, StageList, StateTag } from '../components/Frame';
 import { localTime } from '../display';
 import { StopButton, Workers } from '../components/RunActions';
 import { ScheduleForm } from './Schedule';
+import { AccountPicker, PairPicker } from '../components/AccountPicker';
 
 function Waveform() {
   const heights = [
@@ -37,22 +41,26 @@ function Waveform() {
   );
 }
 function RunCard({ data, refresh }: PanelProps) {
-  const [profile, setProfile] = useState<Profile>(
-    data.schedule.enabled ? data.schedule.profile : 'signin',
-  );
+  const initialId = defaultAccount(data);
+  const initialPlan = data.schedules.find((plan) => plan.accountId === initialId && plan.enabled);
+  const [profile, setProfile] = useState<Profile>(initialPlan?.profile ?? 'signin');
+  const [ids, setIds] = useState([initialId]);
+  const [accountsRevision, setAccountsRevision] = useState(data.accountsRevision);
+  const [pair, setPair] = useState<string[]>(initialPlan?.pair ?? []);
   const [pending, setPending] = useState<'check' | 'run' | null>(null);
   const [issue, setIssue] = useState('');
   const { latest } = data;
   const running = latest?.status === 'running';
   const today = data.history.find((item) => item.id === data.executed);
-  const missing = requirements(data, profile);
-  const blocked = Boolean(pending || running || missing);
+  const missing = requirements(data, profile, ids, pair);
+  const stale = accountsRevision !== data.accountsRevision;
+  const blocked = Boolean(pending || running || missing || stale);
   async function start(mode: 'check' | 'run') {
     if (blocked) return;
     setIssue('');
     setPending(mode);
     try {
-      await api.run(profile, mode);
+      await api.run(profile, mode, ids, pair, accountsRevision);
       await refresh();
     } catch (reason) {
       setIssue(failure(reason).message);
@@ -77,9 +85,16 @@ function RunCard({ data, refresh }: PanelProps) {
         </h2>
         <p>
           {running
-            ? '本次范围：' + profiles[latest.profile].label
+            ? symbolFor(latest.accountId) +
+              ' · ' +
+              profiles[latest.profile].label +
+              (data.queued.length ? ' · 另有 ' + data.queued.length + ' 个账号排队' : '')
             : today
-              ? '上次执行于 ' + localTime(today.startedAt) + ' · ' + profiles[today.profile].label
+              ? symbolFor(today.accountId) +
+                ' · ' +
+                localTime(today.startedAt) +
+                ' · ' +
+                profiles[today.profile].label
               : '先核验账号，再执行所选任务。'}
         </p>
       </div>
@@ -96,7 +111,11 @@ function RunCard({ data, refresh }: PanelProps) {
                   checked={profile === key}
                   onChange={() => {
                     setIssue('');
-                    setProfile(key as Profile);
+                    const next = key as Profile;
+                    const primary = ids[0] ?? defaultAccount(data);
+                    if (playback(next)) setIds([primary]);
+                    setPair(defaultPair(data, next, primary));
+                    setProfile(next);
                   }}
                 />
                 {item.label}
@@ -105,10 +124,50 @@ function RunCard({ data, refresh }: PanelProps) {
           </div>
         </fieldset>
         <p className="hint">{profiles[profile].hint}</p>
-        {missing && !running && (
+        <AccountPicker
+          data={data}
+          ids={ids}
+          single={playback(profile)}
+          disabled={!!pending || running}
+          onChange={(value) => {
+            setIssue('');
+            setIds(value);
+            setPair(defaultPair(data, profile, value[0]));
+          }}
+        />
+        <PairPicker
+          data={data}
+          accountId={ids[0]}
+          profile={profile}
+          pair={pair}
+          onChange={setPair}
+          disabled={!!pending || running}
+        />
+        {ids.length > 1 && (
+          <p className="hint">
+            按勾选顺序依次执行：{ids.map(symbolFor).join(' → ')}。每个账号单独记录结果。
+          </p>
+        )}
+        {stale && !running && (
+          <Notice>
+            账号列表已变更，请核对当前选择。{' '}
+            <button
+              className="link-button"
+              onClick={() => {
+                setIssue('');
+                setAccountsRevision(data.accountsRevision);
+                setIds([initialId]);
+                setPair(defaultPair(data, profile, initialId));
+              }}
+            >
+              重置并重新选择
+            </button>
+          </Notice>
+        )}
+        {missing && !running && !stale && (
           <Notice>
             {missing}{' '}
-            {(profile !== 'full' || data.supportsPlayback) && <a href="#accounts">前往绑定 →</a>}
+            {(!playback(profile) || data.supportsPlayback) && <a href="#accounts">管理账号 →</a>}
           </Notice>
         )}
         {issue && <Notice kind="error">{issue}</Notice>}
@@ -133,7 +192,9 @@ function RunCard({ data, refresh }: PanelProps) {
                   ? '立即签到'
                   : profile === 'rewards'
                     ? '签到并领奖'
-                    : '运行完整总控'}
+                    : profile === 'together'
+                      ? '启动一起听'
+                      : '运行完整总控'}
               </button>
               <button className="button" disabled={blocked} onClick={() => start('check')}>
                 {pending === 'check' ? (
@@ -148,7 +209,7 @@ function RunCard({ data, refresh }: PanelProps) {
         </div>
         <p className="hint fine">
           只读核验不会签到、领奖或启动播放。
-          {profile === 'full' ? '完整总控的后台播放需单独停止。' : ''}
+          {playback(profile) ? '后台播放需单独停止，更换组合前先停止现有播放。' : ''}
         </p>
       </div>
     </section>
@@ -179,7 +240,7 @@ export function Home(props: PanelProps) {
             <>
               <a className="record-line row between" href={'#runs/' + latest.id}>
                 <span>
-                  #{latest.id} ·{' '}
+                  #{latest.id} · {symbolFor(latest.accountId)} ·{' '}
                   {latest.mode === 'check' ? '只读核验' : profiles[latest.profile].label} ·{' '}
                   {localTime(latest.startedAt)}
                 </span>
@@ -203,21 +264,17 @@ export function Home(props: PanelProps) {
             <UsersRound size={19} />
             账号状态
           </h2>
-          <span className="muted">{count} / 3 已绑定</span>
+          <span className="muted">已绑定 {count} 个账号</span>
         </div>
-        {accountMeta.map((slot) => {
-          const entry = accounts.find((item) => item.id === slot.id);
+        {accounts.map((entry) => {
+          const plan = data.schedules.find((item) => item.accountId === entry.id);
           return (
-            <div className="slot-row" key={slot.id}>
-              <span className={'avatar ' + slot.id}>{slot.symbol}</span>
+            <div className="slot-row" key={entry.id}>
+              <span className={'avatar ' + entry.id}>{symbolFor(entry.id)}</span>
               <div>
-                <b>{slot.title}</b>
+                <b>{entry.remark || entry.nickname || '网易云账号'}</b>
                 <small>
-                  {entry?.bound
-                    ? entry.nickname || '尾号 ' + entry.suffix
-                    : slot.required
-                      ? '签到必需'
-                      : '完整总控使用'}
+                  {plan?.enabled ? plan.time + ' · ' + profiles[plan.profile].label : '未启用定时'}
                 </small>
               </div>
               <span className={entry?.needsCheck ? 'warning' : entry?.bound ? 'healthy' : 'muted'}>

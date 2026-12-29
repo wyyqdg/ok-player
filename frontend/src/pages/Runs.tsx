@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ChevronRight, ClipboardList, LoaderCircle } from 'lucide-react';
 import { api, failure } from '../api';
-import { profiles, stateLabels, type PanelProps, type Run } from '../types';
+import {
+  profiles,
+  stateLabels,
+  symbolFor,
+  accountLabel,
+  type Overview,
+  type PanelProps,
+  type Run,
+} from '../types';
 import { Notice, StageList, StateTag } from '../components/Frame';
 import { duration, fullTime } from '../display';
 import { StopButton } from '../components/RunActions';
@@ -76,6 +84,11 @@ function Details({ data, refresh, runId }: PanelProps & { runId: number }) {
                 </div>
               ))}
             </dl>
+            <p>
+              执行账号：{symbolFor(run.accountId)}
+              {run.pair.length > 0 &&
+                ' · 一起听（房主 → 成员）：' + run.pair.map(symbolFor).join(' → ')}
+            </p>
             <p>{run.message}</p>
             {run.mode === 'check' && <Notice>本次仅核验，不发起签到、领奖或播放。</Notice>}
             {run.status === 'pending' && (
@@ -99,8 +112,33 @@ export function Runs({ data, refresh, runId }: PanelProps & { runId: number | nu
   const [type, setType] = useState('');
   const [profile, setProfile] = useState('');
   const [status, setStatus] = useState('');
+  const [accountId, setAccountId] = useState('');
+  const [history, setHistory] = useState<Overview['history'] | null>(null);
+  const [issue, setIssue] = useState('');
+  useEffect(() => {
+    if (!accountId || runId) return;
+    const controller = new AbortController();
+    api
+      .history(accountId, controller.signal)
+      .then((rows) => {
+        if (!controller.signal.aborted) {
+          setHistory(rows);
+          setIssue('');
+        }
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setIssue(failure(error).message);
+      });
+    return () => controller.abort();
+  }, [accountId, runId, data.now, data.latest?.id, data.latest?.status]);
   if (runId) return <Details key={runId} data={data} refresh={refresh} runId={runId} />;
-  const rows = data.history.filter(
+  const available = [
+    ...new Set([
+      ...data.accounts.filter((entry) => entry.bound).map((entry) => entry.id),
+      ...data.historyAccountIds,
+    ]),
+  ];
+  const rows = (accountId ? (history ?? []) : data.history).filter(
     (run) =>
       (!type || sourceLabel(run) === type) &&
       (!profile || profile === run.profile) &&
@@ -114,6 +152,25 @@ export function Runs({ data, refresh, runId }: PanelProps & { runId: number | nu
           <small className="muted">{rows.length} 条记录</small>
         </div>
         <div className="filters">
+          <select
+            aria-label="执行账号"
+            value={accountId}
+            onChange={(event) => {
+              setHistory(null);
+              setIssue('');
+              setAccountId(event.target.value);
+            }}
+          >
+            <option value="">全部账号</option>
+            {available.map((id) => {
+              const entry = data.accounts.find((item) => item.id === id);
+              return (
+                <option key={id} value={id}>
+                  {entry?.bound ? accountLabel(entry) : symbolFor(id) + ' · 已解绑'}
+                </option>
+              );
+            })}
+          </select>
           <select
             aria-label="触发方式"
             value={type}
@@ -150,13 +207,19 @@ export function Runs({ data, refresh, runId }: PanelProps & { runId: number | nu
           </select>
         </div>
       </div>
-      {rows.length ? (
+      {issue ? (
+        <Notice kind="error">{issue}</Notice>
+      ) : accountId && !history ? (
+        <p className="pad" role="status">
+          正在读取记录…
+        </p>
+      ) : rows.length ? (
         <div className="run-list">
           <div className="run-row list-label" aria-hidden="true">
             <span>编号</span>
             <span>开始时间 · 北京</span>
             <span>触发方式</span>
-            <span>范围</span>
+            <span>账号 · 范围</span>
             <span>用时</span>
             <span>状态</span>
           </div>
@@ -165,7 +228,9 @@ export function Runs({ data, refresh, runId }: PanelProps & { runId: number | nu
               <span className="mono muted">#{run.id}</span>
               <time dateTime={run.startedAt}>{fullTime(run.startedAt)}</time>
               <span>{sourceLabel(run)}</span>
-              <b>{profiles[run.profile].label}</b>
+              <b>
+                {symbolFor(run.accountId)} · {profiles[run.profile].label}
+              </b>
               <span className="muted">{duration(run.startedAt, run.endedAt)}</span>
               <StateTag state={run.status} />
               <ChevronRight size={16} />

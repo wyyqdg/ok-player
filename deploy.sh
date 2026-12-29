@@ -34,7 +34,7 @@ main() {
   for tool in git docker curl; do
     command -v "$tool" >/dev/null || fail "请先安装 $tool"
   done
-  [[ -f docker-compose.yml && -f .gitmodules ]] || fail '请在完整的 OK Player 仓库中运行。'
+  [[ -f docker-compose.yml && -f .gitmodules ]] || fail '请在完整的「网易云自动管理面板」仓库中运行。'
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail '请用 git clone 下载仓库，不要使用 ZIP。'
   docker compose version >/dev/null 2>&1 || fail '请安装 Docker Compose v2。'
   docker info >/dev/null 2>&1 || fail '请启动 Docker，并确认当前用户可访问 Docker。'

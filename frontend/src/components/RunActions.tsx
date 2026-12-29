@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Headphones, Square } from 'lucide-react';
 import { api, failure } from '../api';
-import type { PanelProps } from '../types';
+import { symbolFor, type PanelProps } from '../types';
 import { Dialog, Notice } from './Frame';
 
 export function StopButton({
@@ -16,7 +16,7 @@ export function StopButton({
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const title = worker ? (worker === 'a3' ? 'A3 后台播放' : 'A1 / A2 一起听') : '总控 #' + runId;
+  const title = worker ? (worker === 'a3' ? '后台播放' : '一起听') : '总控 #' + runId;
   async function stop() {
     setBusy(true);
     setError('');
@@ -55,7 +55,7 @@ export function StopButton({
           <p className="muted">
             {worker
               ? '将向该播放进程发送停止请求，定时计划不会改变。'
-              : '已执行的操作无法撤回。保留已完成步骤和领取回执，独立播放不会随总控停止。'}
+              : '将停止当前任务和本批排队账号。保留已完成步骤和领取回执，独立播放不会随总控停止。'}
           </p>
           {error && <Notice kind="error">{error}</Notice>}
           <div className="actions end">
@@ -90,7 +90,8 @@ export function Workers({ data, refresh }: PanelProps) {
         <div className="row between" key={worker.kind}>
           <span className="row">
             <span className="signal-dot" />
-            {worker.kind === 'a3' ? 'A3 私人 FM / 随机播放' : 'A1 / A2 一起听'}
+            {worker.slots?.map(symbolFor).join(' / ')}{' '}
+            {worker.kind === 'a3' ? '私人 FM / 随机播放' : '一起听'}
           </span>
           {data.latest?.status !== 'running' && (
             <StopButton worker={worker.kind} refresh={refresh} />

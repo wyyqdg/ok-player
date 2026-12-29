@@ -1,8 +1,10 @@
 export type State =
   'completed' | 'failed' | 'pending' | 'running' | 'interrupted' | 'cancelled' | 'skipped';
-export type Profile = 'signin' | 'rewards' | 'full';
+export type Profile = 'signin' | 'rewards' | 'full' | 'together';
 export type RunSource = 'manual' | 'scheduled';
 export interface Schedule {
+  accountId: string;
+  pair: string[];
   revision: number;
   enabled: boolean;
   time: string;
@@ -11,7 +13,8 @@ export interface Schedule {
   error?: string;
 }
 export interface Account {
-  id: 'account1' | 'account2' | 'account3';
+  id: string;
+  remark?: string;
   bound: boolean;
   nickname?: string;
   suffix?: string;
@@ -26,6 +29,8 @@ export interface Stage {
 }
 export interface Run {
   id: number;
+  accountId: string;
+  pair: string[];
   day: string;
   source: RunSource;
   profile: Profile;
@@ -40,10 +45,15 @@ export interface Overview {
   now: string;
   day: string;
   schedule: Schedule;
+  schedules: Schedule[];
+  nextAccountId: string;
+  queued: string[];
+  historyAccountIds: string[];
   accounts: Account[];
+  accountsRevision: string;
   canImport: boolean;
   supportsPlayback: boolean;
-  workers: { kind: string; running: boolean }[];
+  workers: { kind: string; running: boolean; slots?: string[] }[];
   latest: Run | null;
   executed: number | null;
   history: Omit<Run, 'stages'>[];
@@ -66,11 +76,15 @@ export interface PanelProps {
   refresh: () => Promise<void>;
 }
 export const profiles: Record<Profile, { label: string; hint: string }> = {
-  signin: { label: '仅签到', hint: 'A3 每日签到、VIP、云贝、成长值和音乐人签到。' },
+  signin: { label: '仅签到', hint: '为所选账号执行每日签到、VIP、云贝、成长值和音乐人签到。' },
   rewards: { label: '签到与领奖', hint: '在五项签到后，领取并核对音乐人和云贝奖励，不启动播放。' },
   full: {
     label: '完整总控',
-    hint: '签到、领奖并核验广告进度，启动 A1 / A2 一起听与 A3 私人 FM、随机播放。',
+    hint: '主账号签到、领奖、核验广告进度并启动私人 FM 和随机播放；另选两个账号一起听。',
+  },
+  together: {
+    label: '仅一起听',
+    hint: '执行账号作为房主，与选定的搭档一起听，不签到、领奖或启动私人 FM。',
   },
 };
 export const stageLabels: Record<string, string> = {
@@ -80,9 +94,9 @@ export const stageLabels: Record<string, string> = {
   advertisements: '云贝广告任务',
   'yunbei-rewards': '云贝奖励',
   'yunbei-rewards-after-fm': '播放后云贝复核',
-  together: 'A1 / A2 一起听',
-  'private-fm': 'A3 私人 FM',
-  random: 'A3 每日 200 首',
+  together: '一起听',
+  'private-fm': '私人 FM',
+  random: '随机播放',
 };
 export const stateLabels: Record<State, string> = {
   completed: '已完成',
@@ -93,37 +107,40 @@ export const stateLabels: Record<State, string> = {
   cancelled: '已停止',
   skipped: '无需执行',
 };
-export const accountMeta = [
-  {
-    id: 'account3',
-    symbol: 'A3',
-    title: '签到主账号',
-    hint: '负责五项签到、音乐人及云贝奖励、私人 FM 和随机播放。',
-    required: true,
-  },
-  {
-    id: 'account1',
-    symbol: 'A1',
-    title: '一起听 · 房主',
-    hint: '与 A2 一起听，仅完整总控需要绑定。',
-    required: false,
-  },
-  {
-    id: 'account2',
-    symbol: 'A2',
-    title: '一起听 · 成员',
-    hint: '与 A1 一起听，三个位置需使用不同账号。',
-    required: false,
-  },
-] as const;
-
-export function requirements(data: Overview, profile: Profile) {
-  if (profile === 'full' && !data.supportsPlayback)
-    return '完整总控需要 Linux 服务器，当前可用仅签到或签到与领奖。';
-  const missing = accountMeta.filter(
-    (slot) =>
-      (slot.required || profile === 'full') &&
-      !data.accounts.some((entry) => entry.id === slot.id && entry.bound),
+export const symbolFor = (id: string) => id.replace('account', 'A');
+export const playback = (profile: Profile) => profile === 'full' || profile === 'together';
+export function accountLabel(entry: Account) {
+  return [
+    symbolFor(entry.id),
+    entry.remark || entry.nickname || (entry.bound ? '已绑定' : '未绑定'),
+  ].join(' · ');
+}
+export function defaultAccount(data: Overview) {
+  return data.accounts.find((entry) => entry.bound)?.id ?? 'account3';
+}
+export function defaultPair(data: Overview, profile: Profile, accountId: string) {
+  if (!playback(profile)) return [];
+  const options = data.accounts
+    .filter((entry) => entry.id !== accountId)
+    .sort((left, right) => Number(right.bound) - Number(left.bound));
+  if (profile === 'together') return [accountId, options[0]?.id ?? ''];
+  return [options[0]?.id ?? '', options[1]?.id ?? ''];
+}
+export function requirements(data: Overview, profile: Profile, ids: string[], pair: string[]) {
+  if (playback(profile) && !data.supportsPlayback)
+    return '播放任务需要 Linux 服务器，当前可用仅签到或签到与领奖。';
+  if (!ids.length) return '请至少选择一个执行账号。';
+  if (
+    playback(profile) &&
+    (ids.length !== 1 ||
+      pair.length !== 2 ||
+      pair.includes('') ||
+      pair[0] === pair[1] ||
+      (profile === 'full' ? pair.includes(ids[0]) : pair[0] !== ids[0]))
+  )
+    return '请为每个角色选择不同账号。';
+  const missing = [...new Set([...ids, ...pair])].filter(
+    (id) => !data.accounts.some((entry) => entry.id === id && entry.bound),
   );
-  return missing.length ? '请先绑定 ' + missing.map((slot) => slot.symbol).join('、') + '。' : '';
+  return missing.length ? '请先绑定 ' + missing.map(symbolFor).join('、') + '。' : '';
 }

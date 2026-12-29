@@ -34,7 +34,7 @@ function Login({ refresh, issue }: { refresh: () => Promise<void>; issue: string
       <div className="login-box card">
         <Brand />
         <div className="login-title">
-          <h1>登录签到总控</h1>
+          <h1>管理员登录</h1>
           <p className="muted">使用部署时配置的管理密钥进入面板。</p>
         </div>
         <form className="stack" onSubmit={submit}>
@@ -163,6 +163,21 @@ export default function App() {
       </main>
     );
   if (!data) return <Login issue={error} refresh={refresh} />;
+  if (!Array.isArray(data.schedules))
+    return (
+      <main className="login-page">
+        <div className="login-box card stack">
+          <Brand />
+          <Notice>当前服务端不支持多账号，请先更新并重启服务，再刷新页面。</Notice>
+          <button className="button" onClick={refresh}>
+            重新连接
+          </button>
+          <button className="link-button" onClick={logout}>
+            退出管理
+          </button>
+        </div>
+      </main>
+    );
   const props = { data, refresh };
   return (
     <AppFrame

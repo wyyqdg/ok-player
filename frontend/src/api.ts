@@ -53,10 +53,24 @@ export const api = {
   login: (secret: string) => call<{ ok: boolean }>('/login', { method: 'POST', body: { secret } }),
   logout: () => call('/logout', { method: 'POST' }),
   overview: (signal?: AbortSignal) => call<Overview>('/overview', { signal }),
-  saveSchedule: (value: Pick<Schedule, 'enabled' | 'time' | 'profile' | 'revision'>) =>
-    call<Schedule>('/schedule', { method: 'PUT', body: value }),
-  run: (profile: Profile, mode: 'run' | 'check') =>
-    call<{ id: number }>('/runs', { method: 'POST', body: { profile, mode } }),
+  saveSchedule: (
+    value: Pick<Schedule, 'accountId' | 'pair' | 'enabled' | 'time' | 'profile' | 'revision'> & {
+      accountsRevision: string;
+    },
+  ) => call<Schedule>('/schedule', { method: 'PUT', body: value }),
+  run: (
+    profile: Profile,
+    mode: 'run' | 'check',
+    accountIds: string[],
+    pair: string[],
+    accountsRevision: string,
+  ) =>
+    call<{ id: number }>('/runs', {
+      method: 'POST',
+      body: { profile, mode, accountIds, pair, accountsRevision },
+    }),
+  history: (accountId: string, signal: AbortSignal) =>
+    call<Overview['history']>('/runs?accountId=' + encodeURIComponent(accountId), { signal }),
   stop: (id: number) => call('/runs/' + id + '/stop', { method: 'POST' }),
   getRun: (id: number, signal?: AbortSignal) =>
     call<import('./types').Run>('/runs/' + id, { signal }),
@@ -76,7 +90,10 @@ export const api = {
   cancelQr: (id: string, ticket: string) =>
     call('/accounts/' + id + '/cancel', { method: 'POST', body: { ticket } }),
   verify: (id: string) => call('/accounts/' + id + '/verify', { method: 'POST' }),
-  remove: (id: string) => call('/accounts/' + id, { method: 'DELETE' }),
+  rename: (id: string, remark: string, accountsRevision: string) =>
+    call('/accounts/' + id, { method: 'PUT', body: { remark, accountsRevision } }),
+  remove: (id: string, accountsRevision: string) =>
+    call('/accounts/' + id, { method: 'DELETE', body: { accountsRevision } }),
   importLocal: () => call<{ imported: number }>('/accounts/import', { method: 'POST' }),
   stopWorker: (kind: string) => call('/workers/' + kind + '/stop', { method: 'POST' }),
 };

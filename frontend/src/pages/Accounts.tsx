@@ -3,18 +3,27 @@ import {
   CheckCheck,
   FileInput,
   LoaderCircle,
+  Plus,
+  Pencil,
   QrCode,
   RefreshCw,
   ShieldCheck,
   Unlink2,
 } from 'lucide-react';
 import { api, failure } from '../api';
-import { accountMeta, type PanelProps } from '../types';
+import { symbolFor, profiles, type Account, type PanelProps } from '../types';
 import { Dialog, Notice } from '../components/Frame';
 import { localTime } from '../display';
 import { Workers } from '../components/RunActions';
 
-type Slot = (typeof accountMeta)[number];
+function describe(entry: Account) {
+  return {
+    ...entry,
+    symbol: symbolFor(entry.id),
+    title: entry.remark || entry.nickname || '网易云账号',
+  };
+}
+type Slot = ReturnType<typeof describe>;
 type Code = Awaited<ReturnType<typeof api.qr>>;
 function QrDialog({
   slot,
@@ -161,7 +170,12 @@ function QrDialog({
 export function Accounts(props: PanelProps) {
   const { data, refresh } = props;
   const [qr, setQr] = useState<Slot | null>(null);
-  const [remove, setRemove] = useState<Slot | null>(null);
+  const [remove, setRemove] = useState<(Slot & { revision: string }) | null>(null);
+  const [editing, setEditing] = useState<(Slot & { revision: string }) | null>(null);
+  const [remark, setRemark] = useState('');
+  const next = describe(
+    data.accounts.find((entry) => !entry.bound) ?? { id: data.nextAccountId, bound: false },
+  );
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
   const [issue, setIssue] = useState('');
@@ -191,7 +205,22 @@ export function Accounts(props: PanelProps) {
   return (
     <div className="stack">
       <div className="row between intro">
-        <p className="muted">只签到或领奖，绑定 A3 即可。完整总控还需要 A1 和 A2。</p>
+        <p className="muted">
+          已绑定 {data.accounts.filter((entry) => entry.bound).length} 个账号 ·
+          任意账号均可签到、领奖或设置定时计划。
+        </p>
+        <button
+          className="button primary"
+          disabled={disabled}
+          onClick={() => {
+            setIssue('');
+            setMessage('');
+            setQr(next);
+          }}
+        >
+          <Plus size={17} />
+          添加账号
+        </button>
         {data.canImport && (
           <button
             className="button"
@@ -221,10 +250,12 @@ export function Accounts(props: PanelProps) {
       {issue && <Notice kind="error">{issue}</Notice>}
       {message && <Notice kind="success">{message}</Notice>}
       <div className="accounts-grid">
-        {accountMeta.map((slot) => {
-          const entry = data.accounts.find((item) => item.id === slot.id);
-          const inUse =
-            data.schedule.enabled && (slot.required || data.schedule.profile === 'full');
+        {data.accounts.map((entry) => {
+          const slot = describe(entry);
+          const plan = data.schedules.find((item) => item.accountId === entry.id);
+          const inUse = data.schedules.some(
+            (item) => item.enabled && (item.accountId === slot.id || item.pair.includes(slot.id)),
+          );
           return (
             <section className="account-card card pad stack" key={slot.id}>
               <div className="row between">
@@ -240,14 +271,32 @@ export function Accounts(props: PanelProps) {
               </div>
               <div>
                 <h2>{slot.title}</h2>
-                <p className="hint">{slot.hint}</p>
+                <p className="hint">
+                  {plan?.enabled
+                    ? '每天 ' + plan.time + ' · ' + profiles[plan.profile].label
+                    : entry.bound
+                      ? '尚未启用定时计划'
+                      : '扫码后可在总控中选择此账号'}
+                </p>
               </div>
               <div className="identity">
                 {entry?.bound ? (
                   <>
-                    <b>{entry.nickname || '网易云账号'}</b>
+                    {entry.remark && <b>{entry.nickname || '网易云账号'}</b>}
                     <p>UID 尾号 {entry.suffix}</p>
                     <p>上次核验：{localTime(entry.verifiedAt, '暂无记录')}</p>
+                    <button
+                      className="link-button"
+                      disabled={disabled}
+                      onClick={() => {
+                        setIssue('');
+                        setEditing({ ...slot, revision: data.accountsRevision });
+                        setRemark(entry.remark ?? '');
+                      }}
+                    >
+                      <Pencil size={14} />
+                      编辑备注
+                    </button>
                   </>
                 ) : (
                   <>
@@ -290,7 +339,7 @@ export function Accounts(props: PanelProps) {
                   <button
                     className="button small danger"
                     disabled={disabled || inUse}
-                    onClick={() => setRemove(slot)}
+                    onClick={() => setRemove({ ...slot, revision: data.accountsRevision })}
                   >
                     <Unlink2 size={15} />
                     解绑
@@ -321,6 +370,53 @@ export function Accounts(props: PanelProps) {
             : '如需迁移原账号，请在服务器配置 PROJECT_ACCOUNTS_FILE，或为每个账号重新扫码。'}
         </p>
       </section>
+      {editing && (
+        <Dialog
+          title={'编辑备注 · ' + editing.symbol}
+          close={() => {
+            if (!busy) setEditing(null);
+          }}
+        >
+          <form
+            className="stack"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void perform('rename', async () => {
+                await api.rename(editing.id, remark, editing.revision);
+                setEditing(null);
+                return editing.symbol + ' 备注已更新。';
+              });
+            }}
+          >
+            <label className="field">
+              账号备注
+              <input
+                autoFocus
+                maxLength={32}
+                value={remark}
+                disabled={disabled}
+                onChange={(event) => setRemark(event.target.value)}
+                placeholder="例如：工作手机"
+              />
+            </label>
+            <p className="hint">最多 32 个字符，留空则显示网易云昵称。不要填写登录凭据或手机号。</p>
+            {issue && <Notice kind="error">{issue}</Notice>}
+            <div className="actions end">
+              <button
+                type="button"
+                className="button"
+                disabled={!!busy}
+                onClick={() => setEditing(null)}
+              >
+                取消
+              </button>
+              <button className="button primary" disabled={disabled}>
+                保存备注
+              </button>
+            </div>
+          </form>
+        </Dialog>
+      )}
       {qr && (
         <QrDialog
           slot={qr}
@@ -336,9 +432,7 @@ export function Accounts(props: PanelProps) {
             if (!busy) setRemove(null);
           }}
         >
-          <p className="muted">
-            将删除本地登录信息，保留历史记录。后续需要重新绑定才能使用此位置。
-          </p>
+          <p className="muted">将删除该账号的本地登录信息和备注，保留运行记录和防重复回执。</p>
           <div className="actions end">
             <button className="button" disabled={!!busy} onClick={() => setRemove(null)}>
               取消
@@ -348,7 +442,7 @@ export function Accounts(props: PanelProps) {
               disabled={disabled}
               onClick={() =>
                 perform(remove.id, async () => {
-                  await api.remove(remove.id);
+                  await api.remove(remove.id, remove.revision);
                   return remove.symbol + ' 已解绑。';
                 })
               }

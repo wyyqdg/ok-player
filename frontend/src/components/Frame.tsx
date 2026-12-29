@@ -141,7 +141,7 @@ export function Brand() {
       <span className="brand-tile">
         <AudioWaveform size={23} aria-hidden="true" />
       </span>
-      <strong>OK Player</strong>
+      <strong>网易云自动管理面板</strong>
     </div>
   );
 }

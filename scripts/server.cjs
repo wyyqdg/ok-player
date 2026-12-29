@@ -28,7 +28,7 @@ const server = panel.app.listen(port, host, (error) => {
     return;
   }
   panel.startScheduler();
-  console.log(`OK Player 监听 ${host}:${port} · 定时任务使用北京时间`);
+  console.log(`网易云自动管理面板监听 ${host}:${port} · 定时任务使用北京时间`);
 });
 server.requestTimeout = 30000;
 server.headersTimeout = 15000;

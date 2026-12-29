@@ -6,7 +6,25 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const runtime = require('../lib/task-runtime');
-const { supervise } = require('../lib/playback-worker');
+const { supervise, workerAccounts } = require('../lib/playback-worker');
+const { assertWorkerSlots } = require('../lib/playback-launcher');
+
+test('后台按选择而非账号文件顺序解析角色，拒绝错配和重复搭档', () => {
+  const entries = [1, 2, 3, 4].map((userId) => ({ id: 'account' + userId, userId }));
+  const roles = ['account1', 'account2'];
+  const slots = ['account4', 'account1'];
+  assert.deepEqual(workerAccounts(entries, roles, slots), [
+    { id: 'account1', userId: 4 },
+    { id: 'account2', userId: 1 },
+  ]);
+  assert.deepEqual(workerAccounts(entries, ['account3'], ['account2']), [
+    { id: 'account3', userId: 2 },
+  ]);
+  assert.throws(() => workerAccounts(entries, roles, ['account2', 'account2']));
+  assert.throws(() => workerAccounts(entries, roles, ['account1', 'account8']));
+  assert.throws(() => assertWorkerSlots({ running: true, slots }, roles), /其他账号/);
+  assert.doesNotThrow(() => assertWorkerSlots({ running: true, slots }, slots));
+});
 
 for (const limitedAt of ['/user/account', '/yunbei/tasks']) {
   test('后台播放在 ' + limitedAt + ' 限流后退出，不进入恢复重试', async (context) => {

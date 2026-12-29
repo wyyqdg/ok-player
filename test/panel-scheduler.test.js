@@ -7,15 +7,17 @@ const path = require('node:path');
 const os = require('node:os');
 const { createStore, scheduleUpdate, nextRun } = require('../lib/panel/store');
 const { createController } = require('../lib/panel/controller');
+const { DatabaseSync } = require('node:sqlite');
+const { RateLimitError, StateError } = require('../lib/task-runtime');
 
 const daily = { enabled: true, time: '08:30', profile: 'signin' };
 const success = { status: 'completed', message: '执行结束' };
 
-function fixture(context, run = async () => success) {
+function fixture(context, run = async () => success, ids = ['account3']) {
   let clock = new Date('2026-12-06T00:00:00Z');
   const now = () => clock;
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ok-schedule-'));
-  const accounts = { get: () => [{ id: 'account3' }] };
+  const accounts = { get: () => ids.map((id) => ({ id })) };
   let store = createStore(stateDir, now);
   const make = () =>
     createController({ store, accounts, stateDir, now, run, supportsPlayback: true });
@@ -44,6 +46,122 @@ function fixture(context, run = async () => success) {
     },
   };
 }
+
+test('历史 SQLite 表平滑升级，旧完整任务归 A3，独立保留每个账号的最近 60 条', (context) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'schedule-upgrade-'));
+  context.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const old = new DatabaseSync(path.join(dir, 'panel.sqlite'));
+  old.exec(
+    "CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT,source TEXT,profile TEXT,mode TEXT,startedAt TEXT,endedAt TEXT,status TEXT,message TEXT,stages TEXT DEFAULT '{}'); CREATE UNIQUE INDEX scheduled_day ON runs(day) WHERE source='scheduled'; INSERT INTO runs (day,source,profile,status) VALUES ('2026-12-06','scheduled','full','completed');",
+  );
+  old.close();
+  const store = createStore(dir, () => new Date());
+  try {
+    assert.equal(store.detail(1).accountId, 'account3');
+    assert.deepEqual(store.detail(1).pair, ['account1', 'account2']);
+    for (let index = 0; index < 62; index++)
+      store.start({
+        accountId: 'account4',
+        day: '2026-12-06',
+        source: index ? 'manual' : 'scheduled',
+        mode: 'run',
+        profile: 'signin',
+        startedAt: new Date().toISOString(),
+      });
+    assert.equal(store.recent('account3').length, 1);
+    assert.equal(store.recent('account4').length, 60);
+    assert.equal(store.recent().length, 60);
+  } finally {
+    store.close();
+  }
+});
+
+test('不同位置分别编辑计划，同一时间串行调度，重启不重跑', async (context) => {
+  const ids = ['account3', 'account4', 'account1'];
+  const data = fixture(context, undefined, ids);
+  for (const id of ids) data.controller.configure({ ...daily, accountId: id, revision: 0 });
+  data.controller.configure({ ...daily, accountId: 'account1', revision: 1, time: '09:10' });
+  assert.equal(data.store.schedule('account3').revision, 1);
+  assert.throws(
+    () => data.controller.configure({ ...daily, accountId: 'account1', revision: 1 }),
+    /其他窗口/,
+  );
+  data.set('2026-12-06T00:30:00Z');
+  for (let count = 0; count < 3; count++) {
+    data.controller.tick();
+    await data.controller.wait();
+    data.restart();
+  }
+  assert.deepEqual(
+    data.store.recent().map((row) => row.accountId),
+    ['account4', 'account3'],
+  );
+  data.set('2026-12-06T01:10:00Z');
+  data.controller.tick();
+  await data.controller.wait();
+  assert.equal(data.store.recent()[0].accountId, 'account1');
+});
+
+test('限制频率停止整个批次，重启仍暂停当天的自动调度，次日恢复', async (context) => {
+  const accountIds = ['account3', 'account1'];
+  const data = fixture(
+    context,
+    async () => {
+      throw new RateLimitError();
+    },
+    accountIds,
+  );
+  data.controller.configure({ ...daily, accountId: 'account1' });
+  data.controller.start({ mode: 'run', profile: 'signin', accountIds });
+  await data.controller.wait();
+  data.restart();
+  data.set('2026-12-06T01:00:00Z');
+  data.controller.tick();
+  await data.controller.wait();
+  assert.match(data.controller.plan().error, /限流/);
+  assert.equal(data.store.recent().length, 1);
+  assert.match(data.store.recent()[0].message, /未启动/);
+  data.set('2026-12-07T01:00:00Z');
+  data.controller.tick();
+  await data.controller.wait();
+  assert.equal(data.store.recent()[0].accountId, 'account1');
+});
+
+test('业务账本无法写入时停止整个批次，不向下一个账号继续提交', async (context) => {
+  const accountIds = ['account4', 'account1'];
+  const data = fixture(
+    context,
+    async () => {
+      throw new StateError('private-directory');
+    },
+    accountIds,
+  );
+  data.controller.start({ mode: 'run', profile: 'signin', accountIds });
+  await data.controller.wait();
+  assert.equal(data.store.recent().length, 1);
+  assert.match(data.store.recent()[0].message, /状态写入失败.*未启动/);
+  assert.ok(!JSON.stringify(data.store.recent()).includes('private-directory'));
+});
+
+test('取消当前运行时清空后续账号，不会把排队账号误记为已执行', async (context) => {
+  const accountIds = ['account4', 'account2'];
+  const data = fixture(
+    context,
+    async ({ signal }) => {
+      await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+      return success;
+    },
+    accountIds,
+  );
+  const { id } = data.controller.start({ profile: 'signin', mode: 'run', accountIds });
+  await Promise.resolve();
+  assert.deepEqual(data.controller.queued(), ['account2']);
+  data.controller.cancel(id);
+  await data.controller.wait();
+  assert.equal(data.store.detail(id).status, 'cancelled');
+  assert.equal(data.store.recent('account2').length, 0);
+  assert.deepEqual(data.controller.queued(), []);
+});
 
 test('按北京时间到点运行，关闭浏览器不影响，同日只调度一次且重启不重复', async (context) => {
   const data = fixture(context);

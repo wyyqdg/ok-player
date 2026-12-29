@@ -2,7 +2,7 @@
   "name": "ok-player",
   "version": "0.0.0",
   "private": true,
-  "description": "OK Player · 服务端每日任务与账号管理面板",
+  "description": "网易云自动管理面板",
   "type": "commonjs",
   "engines": {
     "node": "^22.13.0 || >=24.0.0"

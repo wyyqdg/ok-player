@@ -1,26 +1,61 @@
 import { useState, type FormEvent } from 'react';
 import { CalendarClock, Check, Clock3, LoaderCircle } from 'lucide-react';
 import { api, failure } from '../api';
-import { profiles, requirements, type PanelProps, type Profile, type Schedule } from '../types';
+import {
+  profiles,
+  requirements,
+  playback,
+  defaultAccount,
+  defaultPair,
+  accountLabel,
+  symbolFor,
+  type PanelProps,
+  type Profile,
+  type Schedule,
+} from '../types';
+import { PairPicker } from '../components/AccountPicker';
 import { Notice, StateTag } from '../components/Frame';
 import { fullTime, localTime } from '../display';
 
-type Draft = Pick<Schedule, 'time' | 'profile' | 'enabled' | 'revision'>;
+type Draft = Pick<Schedule, 'time' | 'profile' | 'enabled' | 'revision' | 'pair'> & {
+  accountsRevision: string;
+};
 export function ScheduleForm({ data, refresh }: PanelProps) {
+  const [accountId, setAccountId] = useState(() => defaultAccount(data));
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const { schedule } = data;
-  const { time, profile, enabled, revision } = draft ?? schedule;
-  const conflict = !saving && revision !== schedule.revision;
+  const schedule = data.schedules.find((plan) => plan.accountId === accountId);
+  if (!schedule)
+    return (
+      <section className="card pad stack">
+        <Notice>所选账号已移除，请重新选择。</Notice>
+        <button
+          className="button"
+          onClick={() => {
+            reset();
+            setAccountId(defaultAccount(data));
+          }}
+        >
+          返回定时设置
+        </button>
+      </section>
+    );
+  const { time, profile, enabled, revision, pair } = draft ?? schedule;
+  const accountsRevision = draft?.accountsRevision ?? data.accountsRevision;
+  const conflict =
+    !saving && (revision !== schedule.revision || accountsRevision !== data.accountsRevision);
   const changed =
-    enabled !== schedule.enabled || profile !== schedule.profile || time !== schedule.time;
-  const missing = enabled ? requirements(data, profile) : '';
+    enabled !== schedule.enabled ||
+    profile !== schedule.profile ||
+    time !== schedule.time ||
+    pair.join() !== schedule.pair.join();
+  const missing = enabled ? requirements(data, profile, [accountId], pair) : '';
   function update(partial: Partial<Draft>) {
     setError('');
     setNotice('');
-    setDraft({ time, profile, enabled, revision, ...partial });
+    setDraft({ time, profile, enabled, revision, pair, accountsRevision, ...partial });
   }
   function reset() {
     setDraft(null);
@@ -34,7 +69,15 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
     setError('');
     setNotice('');
     try {
-      const saved = await api.saveSchedule({ enabled, time, profile, revision });
+      const saved = await api.saveSchedule({
+        accountId,
+        pair,
+        enabled,
+        time,
+        profile,
+        revision,
+        accountsRevision,
+      });
       setNotice(
         saved.enabled
           ? '已保存，下次运行：' + localTime(saved.nextAt)
@@ -69,6 +112,31 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
         </label>
       </div>
       <label className="field">
+        定时账号
+        <select
+          aria-label="定时账号"
+          value={accountId}
+          disabled={saving || changed || conflict}
+          onChange={(event) => {
+            reset();
+            setAccountId(event.target.value);
+          }}
+        >
+          {data.accounts.map((entry) => (
+            <option
+              value={entry.id}
+              key={entry.id}
+              disabled={
+                !entry.bound &&
+                !data.schedules.some((item) => item.accountId === entry.id && item.enabled)
+              }
+            >
+              {accountLabel(entry)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
         执行时间 · 北京时间
         <input
           type="time"
@@ -84,7 +152,10 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
         <select
           value={profile}
           disabled={saving}
-          onChange={(event) => update({ profile: event.target.value as Profile })}
+          onChange={(event) => {
+            const next = event.target.value as Profile;
+            update({ profile: next, pair: defaultPair(data, next, accountId) });
+          }}
         >
           {Object.entries(profiles).map(([key, item]) => (
             <option value={key} key={key}>
@@ -94,24 +165,34 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
         </select>
       </label>
       <p className="hint">{profiles[profile].hint}</p>
+      <PairPicker
+        data={data}
+        accountId={accountId}
+        profile={profile}
+        pair={pair}
+        onChange={(value) => update({ pair: value })}
+        disabled={saving}
+      />
       {missing && (
         <Notice>
           {missing}{' '}
-          {profile !== 'full' || data.supportsPlayback ? <a href="#accounts">管理账号</a> : null}
+          {!playback(profile) || data.supportsPlayback ? <a href="#accounts">管理账号</a> : null}
         </Notice>
       )}
       <div className="next-run row">
         <Clock3 size={16} />
         <span>
           {changed
-            ? '有更改未保存'
+            ? '有更改未保存，保存或撤销后可切换账号'
             : schedule.enabled
               ? '下次运行：' + localTime(schedule.nextAt)
               : '自动运行未开启'}
         </span>
       </div>
       {conflict ? (
-        <Notice kind="error">其他窗口已修改计划。当前草稿未提交，请使用最新计划重新编辑。</Notice>
+        <Notice kind="error">
+          账号或计划已在其他窗口修改。当前草稿未提交，请重新核对账号后编辑。
+        </Notice>
       ) : (
         error && <Notice kind="error">{error}</Notice>
       )}
@@ -134,16 +215,39 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
 export function SchedulePage(props: PanelProps) {
   const { data } = props;
   const recent = data.history.filter((run) => run.source === 'scheduled').slice(0, 3);
+  const enabled = data.schedules
+    .filter((plan) => plan.enabled)
+    .sort((left, right) => left.time.localeCompare(right.time));
   return (
     <div className="schedule-grid">
       <ScheduleForm {...props} />
       <div className="stack">
         <section className="card pad stack">
+          <h2>已启用计划 · {enabled.length}</h2>
+          {enabled.length ? (
+            enabled.map((plan) => (
+              <div className="record-line row between" key={plan.accountId}>
+                <span>
+                  <b>
+                    {symbolFor(plan.accountId)} · {profiles[plan.profile].label}
+                  </b>
+                  {plan.pair.length > 0 && <small> · {plan.pair.map(symbolFor).join(' → ')}</small>}
+                  <br />
+                  <small className="muted">下次运行：{localTime(plan.nextAt)}</small>
+                </span>
+                <b>{plan.time}</b>
+              </div>
+            ))
+          ) : (
+            <p className="hint">选择定时账号并开启自动运行，可为每个账号单独保存一份计划。</p>
+          )}
+        </section>
+        <section className="card pad stack">
           <h2>运行规则</h2>
           <div className="steps">
             <div>
               <b>按北京时间，每天一次</b>
-              <p>计划保存在服务器，关掉网页或退出面板不会影响执行。请保持服务器和服务进程运行。</p>
+              <p>每个账号各有一份计划。相同时间的计划依次运行，关掉网页或退出面板不影响执行。</p>
             </div>
             <div>
               <b>首次启用或更改时间</b>
@@ -172,7 +276,8 @@ export function SchedulePage(props: PanelProps) {
             recent.map((run) => (
               <a className="record-line row between" key={run.id} href={'#runs/' + run.id}>
                 <span>
-                  {fullTime(run.startedAt)} · {profiles[run.profile].label}
+                  {symbolFor(run.accountId)} · {fullTime(run.startedAt)} ·{' '}
+                  {profiles[run.profile].label}
                 </span>
                 <StateTag state={run.status} />
               </a>

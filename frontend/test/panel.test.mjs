@@ -18,7 +18,20 @@ function snapshot() {
     day: '2026-12-29',
     now: '2026-12-29T00:10:00.000Z',
     accounts: ['account3', 'account1', 'account2'].map((id) => ({ id, bound: id === 'account3' })),
-    schedule: { enabled: false, time: '08:30', profile: 'signin', nextAt: null, revision: 0 },
+    schedule: {
+      accountId: 'account3',
+      pair: [],
+      enabled: false,
+      time: '08:30',
+      profile: 'signin',
+      nextAt: null,
+      revision: 0,
+    },
+    nextAccountId: 'account4',
+    accountsRevision: 'first',
+    historyAccountIds: [],
+    queued: [],
+    otherPlans: {},
     workers: [],
     supportsPlayback: true,
     history: [],
@@ -81,16 +94,31 @@ function mount(context, options = {}) {
       authenticated = false;
       return Response.json({ ok: true });
     }
-    if (path === '/control/overview') return Response.json(data);
+    const planFor = (accountId) =>
+      accountId === 'account3'
+        ? data.schedule
+        : (data.otherPlans[accountId] ?? {
+            accountId,
+            pair: [],
+            enabled: false,
+            profile: 'signin',
+            revision: 0,
+            time: '08:30',
+            nextAt: null,
+          });
+    if (path === '/control/overview')
+      return Response.json({ ...data, schedules: data.accounts.map((entry) => planFor(entry.id)) });
     if (path === '/control/schedule') {
-      if (body.revision !== data.schedule.revision)
+      if (body.revision !== planFor(body.accountId).revision)
         return Response.json({ error: '计划已更新' }, { status: 409 });
-      data.schedule = {
+      const saved = {
         ...body,
         revision: body.revision + 1,
         nextAt: body.enabled ? '2026-12-29T01:45:00Z' : null,
       };
-      return Response.json(data.schedule);
+      if (body.accountId === 'account3') data.schedule = saved;
+      else data.otherPlans[body.accountId] = saved;
+      return Response.json(saved);
     }
     if (path === '/control/routes')
       return Response.json([
@@ -179,6 +207,9 @@ test('首页计划与手动范围独立；轮询保留草稿；只绑定 A3 可�
   view.button('保存计划').click();
   await until(() => view.shown('已保存，下次运行'));
   assert.deepEqual(view.calls.find((call) => call.method === 'PUT').body, {
+    accountsRevision: 'first',
+    accountId: 'account3',
+    pair: [],
     revision: 0,
     enabled: true,
     time: '09:45',
@@ -219,6 +250,8 @@ test('只读核验展示真实状态、历史筛选和按编号停止，不触�
     reply: ({ path, data }) => {
       if (path === '/control/runs') {
         data.latest = {
+          accountId: 'account3',
+          pair: [],
           id: 15,
           mode: 'check',
           source: 'manual',
@@ -263,8 +296,147 @@ test('只读核验展示真实状态、历史筛选和按编号停止，不触�
   await until(() => view.shown('没有符合条件的记录'));
   assert.deepEqual(
     view.calls.filter((call) => call.path === '/control/runs').map((call) => call.body),
-    [{ profile: 'signin', mode: 'check' }],
+    [
+      {
+        profile: 'signin',
+        mode: 'check',
+        accountIds: ['account3'],
+        pair: [],
+        accountsRevision: 'first',
+      },
+    ],
   );
+});
+
+test('手动批量勾选、搭档顺序和每个账号的定时草稿彼此独立', async (context) => {
+  const data = snapshot();
+  data.accounts.forEach((entry) => {
+    entry.bound = true;
+  });
+  data.accounts.push({ id: 'account4', bound: true, remark: '通勤' });
+  const view = mount(context, { data, reply: () => Response.json({ id: 1 }) });
+  await until(() => view.shown('通勤'));
+  const choose = (id) => view.find('input[name="manual-account"][value="' + id + '"]').click();
+  const runs = () => view.calls.filter((call) => call.path === '/control/runs');
+  choose('account4');
+  await until(() => view.shown('A3 → A4'));
+  view.button('立即签到').click();
+  await until(() => view.calls.filter((call) => call.path === '/control/overview').length > 1);
+  await until(() => runs().length === 1 && !view.button('立即签到').disabled);
+  assert.deepEqual(runs()[0].body.accountIds, ['account3', 'account4']);
+  view.button('全选账号').click();
+  await until(() => view.button('清空选择'));
+  view.button('清空选择').click();
+  await until(() => view.button('立即签到').disabled);
+  choose('account4');
+  await until(() => !view.button('立即签到').disabled);
+  view.find('input[value="full"]').click();
+  await until(() => view.button('交换房主与成员'));
+  view.button('交换房主与成员').click();
+  await until(() => view.find('[aria-label="一起听房主"]').value === 'account1');
+  view.button('只读核验').click();
+  await until(() => view.calls.filter((call) => call.path === '/control/overview').length > 2);
+  await until(() => runs().length === 2 && !view.button('只读核验').disabled);
+  assert.deepEqual(runs()[1].body, {
+    mode: 'check',
+    profile: 'full',
+    accountIds: ['account4'],
+    accountsRevision: 'first',
+    pair: ['account1', 'account3'],
+  });
+  view.find('input[value="together"]').click();
+  await until(() => view.button('启动一起听'));
+  view.input(view.find('[aria-label="一起听成员"]'), 'account2');
+  await wait(20);
+  view.button('只读核验').click();
+  await until(() => runs().length === 3);
+  assert.deepEqual(runs()[2].body.pair, ['account4', 'account2']);
+  const target = view.find('[aria-label="定时账号"]');
+  view.input(target, 'account4');
+  await until(() => target.value === 'account4');
+  view.find('input[role="switch"]').click();
+  await until(() => target.disabled);
+  view.input(view.find('input[type="time"]'), '09:45');
+  await wait(20);
+  view.button('保存计划').click();
+  await until(() => view.shown('已保存，下次运行'));
+  assert.equal(data.otherPlans.account4.time, '09:45');
+  assert.equal(data.schedule.enabled, false);
+  view.input(target, 'account3');
+  await until(() => view.find('input[type="time"]').value === '08:30');
+});
+
+test('其他窗口换号后阻止旧计划草稿和手动选择，需显式重新选择', async (context) => {
+  const data = snapshot();
+  const view = mount(context, { data });
+  await until(() => view.button('保存计划'));
+  view.find('input[role="switch"]').click();
+  await until(() => !view.button('保存计划').disabled);
+  data.accountsRevision = 'second';
+  view.find('[aria-label="刷新状态"]').click();
+  await until(() => view.button('重置并重新选择'));
+  assert.equal(view.button('立即签到').disabled, true);
+  assert.equal(view.button('保存计划').disabled, true);
+  view.button('重置并重新选择').click();
+  await until(() => !view.button('立即签到').disabled);
+  assert.equal(view.calls.filter((call) => call.method !== 'GET').length, 0);
+});
+
+test('添加第四个账号、编辑备注、按账号读取历史', async (context) => {
+  const data = snapshot();
+  data.accounts.forEach((entry) => {
+    entry.bound = true;
+  });
+  const view = mount(context, {
+    data,
+    hash: '#accounts',
+    reply: ({ path, body }) => {
+      if (path.endsWith('/account4/qr'))
+        return Response.json({
+          ticket: 'demo',
+          ttlMs: 90000,
+          image: 'data:image/png;base64,dGVzdA==',
+        });
+      if (path.endsWith('/account4/poll')) {
+        data.accounts.push({ id: 'account4', bound: true });
+        data.nextAccountId = 'account5';
+        return Response.json({ status: 'bound' });
+      }
+      if (path.endsWith('/account4')) {
+        data.accounts.at(-1).remark = body.remark;
+        return Response.json({ ok: true });
+      }
+      if (path.endsWith('/runs?accountId=account4'))
+        return Response.json([
+          {
+            id: 88,
+            accountId: 'account4',
+            mode: 'run',
+            profile: 'signin',
+            startedAt: data.now,
+            endedAt: data.now,
+            status: 'completed',
+            source: 'manual',
+          },
+        ]);
+      return Response.json({}, { status: 404 });
+    },
+  });
+  await until(() => view.button('添加账号'));
+  view.button('添加账号').click();
+  await until(() => view.shown('A4 已通过身份核验并绑定'));
+  await until(() => view.find('.account-card:last-child .link-button'));
+  view.find('.account-card:last-child .link-button').click();
+  await until(() => view.find('dialog input'));
+  view.input(view.find('dialog input'), '通勤');
+  await wait(20);
+  view.button('保存备注').click();
+  await until(() => view.shown('通勤'));
+  view.go('runs');
+  await until(() => view.find('[aria-label="执行账号"]'));
+  view.input(view.find('[aria-label="执行账号"]'), 'account4');
+  await until(() => view.shown('#88'));
+  assert.ok(view.shown('A4 · 仅签到'));
 });
 
 test('扫码只使用所选位置，关闭撤销票据，确认后刷新绑定状态', async (context) => {

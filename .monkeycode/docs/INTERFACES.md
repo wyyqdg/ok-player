@@ -4,28 +4,37 @@
 
 `GET /healthz` 返回 `{ "ok": true }`；首页和构建资源不含账号数据。其他请求走同源 `/control`。除登录外，管理请求都要携带有效的 HttpOnly 管理会话。非 GET/HEAD 请求需 `Content-Type: application/json`、`X-OK-Player: panel` 和合法来源，空操作也发送 `{}`。JSON 请求上限 4 KiB。不要把管理密钥或平台凭据放到 URL。
 
-| 路径（省略 `/control`） | 请求                                                                        | 结果                                                                                       |
-| ----------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `/login`、`/logout`     | POST，登录传 `secret`                                                       | 设置或撤销管理会话，不操作平台账号                                                         |
-| `/overview`             | GET                                                                         | 服务器时间、北京时间日期、计划、账号摘要、最近 60 条运行、后台状态和接口版本               |
-| `/routes`               | GET                                                                         | 路径、模块名、说明和本地兼容标识，不转发业务请求                                           |
-| `/schedule`             | PUT，`enabled` 布尔值、`time` 24 小时制 `HH:mm`、`profile`，可选 `revision` | 保存每日计划，返回版本和下次运行时间；关闭时 `nextAt` 为 null                              |
-| `/runs`                 | POST，`profile` 和 `mode`（`run` / `check`）                                | 202 和 `id` 仅表示已启动，并非任务完成                                                     |
-| `/runs/:id`             | GET                                                                         | 运行详情、阶段状态、摘要、计数和时间                                                       |
-| `/runs/:id/stop`        | POST                                                                        | 仅取消对应总控，不撤销已发出的请求                                                         |
-| `/workers/:kind/stop`   | POST，`kind` 为 `together` 或 `a3`                                          | 总控空闲时停止已核对身份的独立播放进程                                                     |
-| `/accounts/import`      | POST                                                                        | 从固定服务器文件导入，核验通过后只补空位                                                   |
-| `/accounts/:id/qr`      | POST                                                                        | 返回 `ticket`、`expires`（毫秒时间戳）、`ttlMs`（剩余毫秒）和二维码图片，不返回平台 Cookie |
-| `/accounts/:id/poll`    | POST，`ticket`                                                              | `waiting`、`scanned`、`bound` 或 `expired`                                                 |
-| `/accounts/:id/cancel`  | POST，`ticket`                                                              | 仅撤销当前会话在该位置的票据                                                               |
-| `/accounts/:id/verify`  | POST                                                                        | 比对原账号身份并更新核验时间                                                               |
-| `/accounts/:id`         | DELETE                                                                      | 解除本地绑定，不注销平台账号                                                               |
+| 路径（省略 `/control`）    | 请求                                                                                        | 结果                                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `/login`、`/logout`        | POST，登录传 `secret`                                                                       | 设置或撤销管理会话，不操作平台账号                                                           |
+| `/overview`                | GET                                                                                         | 服务器时间、北京时间日期、各账号计划、账号摘要、排队位置、最近 60 条运行、后台状态和接口版本 |
+| `/routes`                  | GET                                                                                         | 路径、模块名、说明和本地兼容标识，不转发业务请求                                             |
+| `/schedule`                | PUT，`enabled` 布尔值、`time` 24 小时制 `HH:mm`、`profile`、`accountId`、`pair`、`revision` | 保存每日计划，返回版本和下次运行时间；关闭时 `nextAt` 为 null                                |
+| `/runs`                    | POST，`profile`、`mode`（`run` / `check`）、`accountIds`、`pair`                            | 202 和 `id` 仅表示已启动，并非任务完成                                                       |
+| `/runs/:id`                | GET                                                                                         | 运行详情、阶段状态、摘要、计数和时间                                                         |
+| `/runs/:id/stop`           | POST                                                                                        | 取消当前总控和同批排队位置，不撤销已发出的请求                                               |
+| `/workers/:kind/stop`      | POST，`kind` 为 `together` 或 `a3`                                                          | 总控空闲时停止已核对身份的独立播放进程                                                       |
+| `/accounts/import`         | POST                                                                                        | 从固定服务器文件导入，核验通过后只补空位                                                     |
+| `/accounts/:id/qr`         | POST                                                                                        | 返回 `ticket`、`expires`（毫秒时间戳）、`ttlMs`（剩余毫秒）和二维码图片，不返回平台 Cookie   |
+| `/accounts/:id/poll`       | POST，`ticket`                                                                              | `waiting`、`scanned`、`bound` 或 `expired`                                                   |
+| `/accounts/:id/cancel`     | POST，`ticket`                                                                              | 仅撤销当前会话在该位置的票据                                                                 |
+| `/accounts/:id/verify`     | POST                                                                                        | 比对原账号身份并更新核验时间                                                                 |
+| `/accounts/:id`            | DELETE                                                                                      | 解除本地绑定，不注销平台账号                                                                 |
+| `/accounts/:id`            | PUT，`remark`                                                                               | 更新本地备注，最多 32 个字符，空字符串清除                                                   |
+| `/runs?accountId=account4` | GET                                                                                         | 按执行位置读取最近 60 条，省略时返回整体最近 60 条                                           |
 
-账号位置为 `account1`、`account2`、`account3`；范围为 `signin`、`rewards`、`full`。错误响应为 `{ "error": "…" }`。400 表示参数或格式不对，401 需重新登录，403 来源或请求格式不符，409 运行、二维码生成或身份冲突，422 账号或运行环境不满足要求，429 表示面板登录频率限制或上游明确限流。管理 API 和 HTML 禁止缓存；带哈希的构建资产可缓存。
+`accounts` 包含 A3、A1、A2 及已绑定扩展位置。使用 `nextAccountId`（如 `account4`）签发和轮询新增位置的二维码；确认前不创建空账号。`schedules` 列出各位置计划，`schedule` 为兼容旧客户端的 A3 计划。`queued` 只含当前手动批次尚未启动的账号位置，`historyAccountIds` 包括保留历史的已删除位置。历史按位置记录，旧位置重新绑定不会抹去过往记录。
 
-概览与计划响应始终包含 `revision`，旧数据库读取时从 0 开始。新面板保存时回传该值；如果其他窗口已更新，返回 409，旧草稿保留供重新确认。成功保存递增版本，定时运行写入当天名额不改变编辑版本。旧客户端可省略版本，但不具备防覆盖能力。二维码以服务端到期为准，前端使用 `ttlMs` 倒计时，不依赖浏览器时钟准确性。
+- 手动 `accountIds` 为非空、去重的位置数组，定时 `accountId` 为一个位置；兼容旧请求，省略时默认 A3。只允许 `signin` 和 `rewards` 批量，`pair` 为空数组。批次返回首个运行编号，后续账号各自创建记录，未启动的账号不记作已运行。
+- `full` 只选一个执行账号，另传 `pair` 为 [房主位置, 成员位置]，三人不得相同。旧完整请求不传搭档时默认 A1/A2。`together` 只启动一起听，执行账号同时是 `pair` 第一位，例如 `{"mode":"check","profile":"together","accountIds":["account4"],"pair":["account4","account1"]}`。
+
+错误响应为 `{ "error": "…" }`。400 表示参数或格式不对，401 需重新登录，403 来源或请求格式不符，409 运行、二维码生成或身份冲突，422 账号或运行环境不满足要求，429 表示面板登录频率限制或上游明确限流。管理 API 和 HTML 禁止缓存；带哈希的构建资产可缓存。
+
+概览中的 `accountsRevision` 标识当前绑定列表，新增、解绑或重启服务时变化。新版面板在运行、保存计划、编辑备注、解绑时回传该值，旧选择返回 409，须刷新后重新确认。概览与计划响应始终包含 `revision`，旧数据库读取时从 0 开始。新面板保存时回传该值；如果其他窗口已更新，返回 409，旧草稿保留供重新确认。成功保存递增版本，定时运行写入当天名额不改变编辑版本。旧客户端可省略版本，但不具备防覆盖能力。二维码以服务端到期为准，前端使用 `ttlMs` 倒计时，不依赖浏览器时钟准确性。
 
 ## 上游业务适配
+
+下表 A1、A2、A3 是引擎内部角色（房主、成员、执行主账号），不限定面板中的同名编号。仅一起听不使用主账号角色。
 
 `lib/ncm/routes.js` 根据 `backend-api/module` 文件生成目录，`daily_signin` 保留特殊路径。当前基线包含 461 个上游模块和 1 个本地兼容入口。目录不等于在线实测清单；`/musician/mission/visit/page` 是兼容模块，未加入每日流程。
 

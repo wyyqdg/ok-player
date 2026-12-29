@@ -5,30 +5,36 @@ import { profiles, requirements, type PanelProps, type Profile, type Schedule } 
 import { Notice, StateTag } from '../components/Frame';
 import { fullTime, localTime } from '../display';
 
-type Draft = Pick<Schedule, 'time' | 'profile' | 'enabled'>;
+type Draft = Pick<Schedule, 'time' | 'profile' | 'enabled' | 'revision'>;
 export function ScheduleForm({ data, refresh }: PanelProps) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const { schedule } = data;
-  const { time, profile, enabled } = draft ?? schedule;
+  const { time, profile, enabled, revision } = draft ?? schedule;
+  const conflict = !saving && revision !== schedule.revision;
   const changed =
     enabled !== schedule.enabled || profile !== schedule.profile || time !== schedule.time;
   const missing = enabled ? requirements(data, profile) : '';
   function update(partial: Partial<Draft>) {
     setError('');
     setNotice('');
-    setDraft({ time, profile, enabled, ...partial });
+    setDraft({ time, profile, enabled, revision, ...partial });
+  }
+  function reset() {
+    setDraft(null);
+    setError('');
+    setNotice('');
   }
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!time || missing || saving || !changed) return;
+    if (!time || missing || saving || !changed || conflict) return;
     setSaving(true);
     setError('');
     setNotice('');
     try {
-      const saved = await api.saveSchedule({ enabled, time, profile });
+      const saved = await api.saveSchedule({ enabled, time, profile, revision });
       setNotice(
         saved.enabled
           ? '已保存，下次运行：' + localTime(saved.nextAt)
@@ -37,7 +43,9 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
       await refresh();
       setDraft(null);
     } catch (reason) {
-      setError(failure(reason).message);
+      const problem = failure(reason);
+      setError(problem.message);
+      if (problem.status === 409) await refresh();
     } finally {
       setSaving(false);
     }
@@ -102,12 +110,24 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
               : '自动运行未开启'}
         </span>
       </div>
-      {error && <Notice kind="error">{error}</Notice>}
+      {conflict ? (
+        <Notice kind="error">其他窗口已修改计划。当前草稿未提交，请使用最新计划重新编辑。</Notice>
+      ) : (
+        error && <Notice kind="error">{error}</Notice>
+      )}
       {notice && <Notice kind="success">{notice}</Notice>}
-      <button className="button primary" disabled={saving || !!missing || !time || !changed}>
+      <button
+        className="button primary"
+        disabled={saving || !!missing || !time || !changed || conflict}
+      >
         {saving ? <LoaderCircle className="spin" size={17} /> : <Check size={17} />}
         {saving ? '保存中…' : '保存计划'}
       </button>
+      {(changed || conflict) && !saving && (
+        <button type="button" className="button" onClick={reset}>
+          {conflict ? '放弃草稿并使用最新计划' : '撤销更改'}
+        </button>
+      )}
     </form>
   );
 }

@@ -1,41 +1,27 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
-const directories = ['lib', 'scripts', 'test'];
-const legacyPrivateScripts = new Set([
-  'accounts.example.js',
-  'get-cookie.js',
-  'monitor.js',
-  'musician-server.js',
-  'tasks-account2.js',
-  'tasks-account2-room.js',
-  'yunbei-push-all.js',
-]);
-
-function sources(directory) {
-  const base = path.join(root, directory);
-  if (!fs.statSync(base).isDirectory()) return [];
-  return fs.readdirSync(base, { withFileTypes: true }).flatMap((entry) => {
-    const file = path.posix.join(directory, entry.name);
-    if (entry.isDirectory()) return sources(file);
-    return entry.isFile() ? [file] : [];
-  });
+let candidates;
+try {
+  candidates = execFileSync(
+    'git',
+    ['--no-optional-locks', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+    { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10000 },
+  ).split('\0');
+} catch {
+  console.error('Syntax discovery requires Git and a complete working tree.');
+  process.exit(1);
 }
-
-const files = [
-  ...fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
-    if (
-      !entry.isFile() ||
-      legacyPrivateScripts.has(entry.name) ||
-      /^accounts.*\.js$/.test(entry.name)
-    )
-      return [];
-    return [entry.name];
-  }),
-  ...directories.flatMap(sources),
-].sort();
+const files = [...new Set(candidates)]
+  .filter((file) => {
+    if (!/^(?:[^/]+|(?:lib|scripts|test)\/.+)$/.test(file)) return false;
+    if (!/\.(?:js|cjs|mjs|sh)$/.test(file)) return false;
+    const source = path.join(root, file);
+    return fs.existsSync(source) && fs.lstatSync(source).isFile();
+  })
+  .sort();
 const javascript = files.filter((file) => /\.(?:js|cjs|mjs)$/.test(file));
 const shell = files.filter((file) => /\.sh$/.test(file));
 let failures = 0;
@@ -45,7 +31,7 @@ for (const [command, flag, files] of [
   ['bash', '-n', shell],
 ]) {
   for (const file of files) {
-    const result = spawnSync(command, [flag, file], {
+    const result = spawnSync(command, [flag, path.join(root, file)], {
       cwd: root,
       stdio: 'inherit',
       timeout: 10000,

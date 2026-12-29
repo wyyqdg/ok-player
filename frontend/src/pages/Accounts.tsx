@@ -29,21 +29,25 @@ function QrDialog({
 }) {
   const [round, setRound] = useState(0);
   const [code, setCode] = useState<Code | null>(null);
+  const [seconds, setSeconds] = useState(0);
   const [state, setState] = useState<'waiting' | 'scanned' | 'expired'>('waiting');
   const [issue, setIssue] = useState('');
   useEffect(() => {
     let ticket = '';
     let stopped = false;
     let timer: number;
+    let countdown: number;
     const cancel = () => {
       stopped = true;
       window.clearTimeout(timer);
+      window.clearInterval(countdown);
       if (ticket) {
         void api.cancelQr(slot.id, ticket).catch(() => {});
         ticket = '';
       }
     };
     const report = (reason: unknown) => {
+      window.clearInterval(countdown);
       if (!stopped) setIssue(failure(reason).message);
     };
     async function poll() {
@@ -56,7 +60,8 @@ function QrDialog({
           return;
         }
         setState(reply.status);
-        if (reply.status !== 'expired') timer = window.setTimeout(poll, 2000);
+        if (reply.status === 'expired') cancel();
+        else timer = window.setTimeout(poll, 2000);
       } catch (reason) {
         report(reason);
       }
@@ -69,16 +74,30 @@ function QrDialog({
           cancel();
           return;
         }
+        const deadline = Date.now() + value.ttlMs;
+        const tick = () => {
+          const left = Math.ceil((deadline - Date.now()) / 1000);
+          if (left <= 0) {
+            setState('expired');
+            cancel();
+          } else setSeconds(left);
+        };
         setCode(value);
         timer = window.setTimeout(poll, 2000);
+        countdown = window.setInterval(tick, 1000);
+        tick();
       } catch (reason) {
         report(reason);
       }
     }
     timer = window.setTimeout(begin, 0);
-    window.addEventListener('pagehide', cancel);
+    const leave = () => {
+      setState('expired');
+      cancel();
+    };
+    window.addEventListener('pagehide', leave);
     return () => {
-      window.removeEventListener('pagehide', cancel);
+      window.removeEventListener('pagehide', leave);
       cancel();
     };
   }, [slot.id, round, onBound]);
@@ -119,10 +138,13 @@ function QrDialog({
             ) : (
               <>
                 <QrCode size={18} />
-                等待扫码 · 二维码有效期 2 分钟
+                等待扫码
               </>
             )}
           </p>
+          <small className="row center muted" role="timer">
+            二维码剩余 {seconds} 秒
+          </small>
         </>
       ) : (
         <div className="empty" role="status">

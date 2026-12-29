@@ -214,6 +214,20 @@ test('扫码取消限定账号位置，更新登录时不允许静默更换身�
   assert.equal((await app.request(path + 'verify', 'POST')).status, 200);
 });
 
+test('扫码查询上游限流返回脱敏的 429，旧票据随即失效', async (context) => {
+  const app = await fixture(context);
+  await app.login();
+  const base = '/accounts/account3/';
+  const { ticket } = (await app.request(base + 'qr', 'POST')).value;
+  app.qr.code = 429;
+  const limited = await app.request(base + 'poll', 'POST', { ticket });
+  assert.equal(limited.status, 429);
+  assert.match(limited.value.error, /平台限制请求频率/);
+  const count = app.calls.length;
+  assert.equal((await app.request(base + 'poll', 'POST', { ticket })).value.status, 'expired');
+  assert.equal(app.calls.length, count);
+});
+
 test('原有三账号导入逐项核验，失败不部分入库，同一身份不得重复绑定', async (context) => {
   const app = await fixture(context);
   await app.login();
@@ -263,4 +277,16 @@ test('账号身份核验只接受数字或数字字符串 UID', async (context) 
   });
   await assert.rejects(accounts.importLocal(), (error) => error.status === 422);
   assert.deepEqual(accounts.get(), []);
+  for (const userId of [[1], true, 0, -1, '1e2', '9007199254740992']) {
+    fs.writeFileSync(
+      path.join(stateDir, 'accounts.json'),
+      JSON.stringify({
+        accounts: [{ id: 'account3', userId, cookie: 'fixture' }],
+      }),
+    );
+    assert.throws(
+      () => createAccounts({ stateDir }),
+      (error) => error.status === 400,
+    );
+  }
 });

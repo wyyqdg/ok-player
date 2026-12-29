@@ -7,16 +7,26 @@ fail() {
 }
 
 usage() {
-  printf '%s\n' '用法：bash deploy.sh [--update]' \
+  printf '%s\n' '用法：bash deploy.sh [--update|--status]' \
     '默认：部署当前检出版本，首次自动生成 .env，保留已有配置和数据。' \
+    '--status：仅检查当前 Compose 服务、端口和面板健康状态。' \
     '--update：先快进更新当前分支，再按仓库锁定的子模块版本部署。'
+}
+
+check_health() {
+  local address response
+  address=$(docker compose port ok-player 8787) || fail '未找到面板端口，请检查 docker compose ps。'
+  [[ $address =~ ^127\.0\.0\.1:[0-9]+$ ]] || fail '无法确认本机端口，请检查 docker compose ps。'
+  response=$(curl --noproxy '*' -fsS --max-time 10 "http://$address/healthz") || fail '面板健康检查失败，请检查容器日志。'
+  [[ $response == '{"ok":true}' ]] || fail '面板健康响应异常，请检查端口映射。'
+  printf '%s' "$address"
 }
 
 main() {
   if (( $# > 1 )); then usage >&2; exit 2; fi
   case "${1:-}" in
     -h|--help) usage; exit 0 ;;
-    ''|--update) ;;
+    ''|--update|--status) ;;
     *) usage >&2; exit 2 ;;
   esac
 
@@ -27,10 +37,18 @@ main() {
   [[ -f docker-compose.yml && -f .gitmodules ]] || fail '请在完整的 OK Player 仓库中运行。'
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail '请用 git clone 下载仓库，不要使用 ZIP。'
   docker compose version >/dev/null 2>&1 || fail '请安装 Docker Compose v2。'
-  docker compose up --help | grep -q -- '--wait' || fail '请升级 Docker Compose，需支持 up --wait。'
   docker info >/dev/null 2>&1 || fail '请启动 Docker，并确认当前用户可访问 Docker。'
 
   local changes secret address
+  unset PANEL_SECRET
+  if [[ ${1:-} == --status ]]; then
+    [[ -f .env && ! -L .env && -r .env ]] || fail '请确认原 .env 存在且可读。'
+    docker compose config --quiet || fail '请检查 .env 和 Compose 配置。'
+    address=$(check_health)
+    printf '面板健康：http://%s/（不检查账号和平台状态）\n' "$address"
+    return
+  fi
+  docker compose up --help | grep -q -- '--wait' || fail '请升级 Docker Compose，需支持 up --wait。'
   if [[ -e backend-api/.git ]]; then
     changes=$(git -C backend-api status --porcelain)
     [[ -z "$changes" ]] || fail 'backend-api 有本地改动，请先保存。'
@@ -57,12 +75,9 @@ main() {
   fi
   [[ -f .env && -r .env ]] || fail '请检查 .env 文件和读取权限。'
   chmod 600 .env
-  unset PANEL_SECRET
   docker compose config --quiet || fail '请检查 .env 中的 PANEL_SECRET 和 Compose 配置。'
   docker compose up -d --build --wait || fail '构建或启动失败，请查看 docker compose logs --tail=80 ok-player。'
-  address=$(docker compose port ok-player 8787)
-  [[ $address =~ ^127\.0\.0\.1:[0-9]+$ ]] || fail '无法确认本机端口，请检查 docker compose ps。'
-  curl --noproxy '*' -fsS --max-time 10 "http://$address/healthz" >/dev/null || fail '面板健康检查失败，请检查容器日志。'
+  address=$(check_health)
   printf '部署成功：http://%s/（仅服务器本机）\n' "$address"
   printf '在自己电脑运行：ssh -N -L 8787:%s 用户名@服务器地址\n' "$address"
   printf '%s\n' '打开 http://127.0.0.1:8787，用服务器 .env 中的 PANEL_SECRET 登录。请勿公开密钥。'

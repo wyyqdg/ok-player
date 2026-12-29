@@ -7,6 +7,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { runDaily } = require('../daily-ctl');
 const { savedState, snapshotStatus } = require('../lib/daily/state');
+const runtime = require('../lib/task-runtime');
 
 function fixture(context) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ok-daily-'));
@@ -104,6 +105,149 @@ test('只读核验不会写入回执；缺少其他账号时完整总控不触�
   await assert.rejects(runDaily({ ...options, profile: 'full' }), /account1/);
   await assert.rejects(runDaily({ ...options, profile: 'other' }), /范围/);
   assert.deepEqual(calls, ['/user/account']);
+});
+
+test('签到遇到明确限流立即停止批次，保留已完成步骤，不继续其他账号操作', async (context) => {
+  const { options, calls } = fixture(context);
+  const api = (endpoint, params) =>
+    endpoint === '/vip/sign'
+      ? (calls.push(endpoint), { code: 429 })
+      : options.api(endpoint, params);
+  await assert.rejects(runDaily({ ...options, api, profile: 'rewards' }), runtime.RateLimitError);
+  assert.deepEqual(calls, ['/user/account', '/daily_signin', '/vip/sign']);
+  const state = savedState(runtime.readJson(path.join(options.stateDir, 'daily-state.json')));
+  assert.equal(state.signinItems.daily.status, 'completed');
+  assert.equal(state.interrupted, true);
+  assert.match(state.stages.signin.message, /平台限制请求频率/);
+  assert.equal(fs.existsSync(path.join(options.stateDir, 'last-signin-date')), false);
+});
+
+test('领取限流后保留未知回执且不继续后续奖励与播放', async (context) => {
+  const { options, calls } = fixture(context);
+  const api = async (endpoint, params) => {
+    if (endpoint === '/musician/tasks') {
+      calls.push(endpoint);
+      return {
+        code: 200,
+        data: { list: [{ description: '离线演示任务', userMissionId: 13, status: 20, period: 1 }] },
+      };
+    }
+    if (endpoint === '/musician/cloudbean/obtain') {
+      calls.push(endpoint);
+      throw new runtime.RateLimitError();
+    }
+    return options.api(endpoint, params);
+  };
+  await assert.rejects(runDaily({ ...options, api, profile: 'rewards' }), runtime.RateLimitError);
+  const state = savedState(runtime.readJson(path.join(options.stateDir, 'daily-state.json')));
+  assert.equal(state.claims['musician:2026-12-06:13:1'].status, 'uncertain');
+  assert.equal(calls.filter((endpoint) => endpoint === '/musician/cloudbean/obtain').length, 1);
+  assert.equal(calls.includes('/yunbei/tasks'), false);
+  assert.equal(Object.hasOwn(state.stages, 'yunbei-rewards'), false);
+});
+
+test('只读核验限流后同样停止且不生成任何业务文件', async (context) => {
+  const { options, calls } = fixture(context);
+  const api = (endpoint, params) =>
+    endpoint === '/musician/cloudbean'
+      ? (calls.push(endpoint), { code: 200, data: { code: 429 } })
+      : options.api(endpoint, params);
+  await assert.rejects(
+    runDaily({ ...options, api, profile: 'rewards', readOnly: true }),
+    runtime.RateLimitError,
+  );
+  assert.deepEqual(calls, ['/user/account', '/musician/cloudbean']);
+  assert.deepEqual(fs.readdirSync(options.stateDir), []);
+});
+
+test('结算仅复核本阶段有效回执，未完成的客户端任务和旧日回执不占用等待时间', async (context) => {
+  const { options } = fixture(context);
+  let waits = 0;
+  let visible = true;
+  const config = {
+    ...options,
+    profile: 'rewards',
+    settle: { attempts: 2, intervalMs: 25 },
+    wait: async () => {
+      waits++;
+    },
+    api: async (route, params) => {
+      if (route === '/yunbei/tasks') return { code: 200, data: [{ completed: false }] };
+      if (visible && route === '/musician/tasks') {
+        return { code: 200, data: { list: [{ userMissionId: 8, status: 20 }] } };
+      }
+      return options.api(route, params);
+    },
+  };
+  const first = await runDaily(config);
+  assert.equal(waits, 2);
+  assert.equal(first.details.stages['musician-rewards'].details.unsettledClaims.length, 1);
+  assert.equal(first.details.stages['yunbei-rewards'].details.unsettledClaims, undefined);
+  visible = false;
+  const missing = await runDaily(config);
+  assert.equal(missing.details.stages['musician-rewards'].status, 'pending');
+  assert.equal(waits, 4);
+  const tomorrow = await runDaily({ ...config, now: () => new Date('2026-12-07T03:00:00Z') });
+  assert.equal(tomorrow.details.stages['musician-rewards'].status, 'completed');
+  assert.equal(waits, 4);
+});
+
+test('音乐人签到和任务阶段共用周期规则，未知周期不提交，每笔最多一次', async (context) => {
+  const { options } = fixture(context);
+  const claims = [];
+  const tasks = ['WEEK', 'ONCE', 'DAY', undefined].map((period, index) => ({
+    description: '签到任务',
+    status: 20,
+    userMissionId: index + 1,
+    period,
+  }));
+  const api = async (route, params) => {
+    if (route === '/musician/tasks') return { code: 200, data: { list: tasks } };
+    if (route === '/musician/cloudbean/obtain') claims.push([params.id, params.period]);
+    return options.api(route, params);
+  };
+  const result = await runDaily({ ...options, profile: 'rewards', api });
+  assert.equal(result.details.stages['musician-rewards'].status, 'pending');
+  assert.deepEqual(claims, [
+    [2, 0],
+    [3, 1],
+    [4, 1],
+  ]);
+});
+
+test('云贝排除一次性、未完成、未知周期及已发放任务；内部失败码不会判成受理', async (context) => {
+  const { options } = fixture(context);
+  const claims = [];
+  const tasks = [
+    { period: 'ONCE' },
+    { completed: false },
+    { period: 'WEEK' },
+    { hasSendWorth: true },
+    { status: 100 },
+    { period: 'DAY' },
+  ];
+  const api = async (route, params) => {
+    if (route === '/yunbei/tasks')
+      return {
+        code: 200,
+        data: tasks.map((task, index) => ({
+          userTaskId: index + 1,
+          completed: true,
+          ...task,
+        })),
+      };
+    if (route === '/yunbei/task/finish') {
+      claims.push(params.userTaskId);
+      return { code: 200, data: { code: 500 } };
+    }
+    return options.api(route, params);
+  };
+  const result = await runDaily({ ...options, profile: 'rewards', api });
+  const stage = result.details.stages['yunbei-rewards'];
+  assert.equal(stage.status, 'failed');
+  assert.equal(stage.details.unsettledClaims[0].status, 'uncertain');
+  await runDaily({ ...options, profile: 'rewards', api });
+  assert.deepEqual(claims, [6]);
 });
 
 test('跨日或多笔音乐人回执不能因余额增长被全部判定为已发放', async (context) => {

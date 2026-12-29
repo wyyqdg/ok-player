@@ -1,5 +1,5 @@
 backend-api/
-frontend/
+frontend/dist/
 logs/
 .monkeycode-tmp-files/
 .monkeycode/*

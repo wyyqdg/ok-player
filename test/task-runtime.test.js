@@ -32,6 +32,41 @@ test('API成功判定允许明确的200及字符串200', () => {
     assert.equal(runtime.assertSuccess({ code, success: true }, 'fixture').code, code);
 });
 
+test('明确的 HTTP 或业务 429 使用脱敏的限流错误，不读取错误正文或自动重试', async () => {
+  for (const response of [{ code: 429 }, { code: '429' }, { code: 200, data: { code: 429 } }]) {
+    assert.throws(() => runtime.assertSuccess(response, 'fixture'), runtime.RateLimitError);
+    let requests = 0;
+    const api = runtime.createApi({
+      fetchImpl: async () => {
+        requests++;
+        return { ok: true, json: async () => response };
+      },
+    });
+    await assert.rejects(api('/fixture'), runtime.RateLimitError);
+    assert.equal(requests, 1);
+  }
+  const api = runtime.createApi({
+    fetchImpl: async () => ({
+      ok: false,
+      status: 429,
+      json: async () => {
+        throw new Error('must not parse response');
+      },
+    }),
+  });
+  await assert.rejects(api('/fixture'), (error) => {
+    assert.equal(error.status, 429);
+    assert.doesNotMatch(error.message, /must not parse/);
+    return error instanceof runtime.RateLimitError;
+  });
+  for (const response of [
+    { code: [429] },
+    { code: 200, data: { task: { code: 429 } } },
+    { code: '429extra' },
+  ])
+    assert.equal(runtime.isRateLimited(response), false);
+});
+
 test('API只把参数放POST body，保留部署前缀', async () => {
   let observed;
   const api = runtime.createApi({

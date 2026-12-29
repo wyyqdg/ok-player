@@ -69,6 +69,32 @@ test('按北京时间到点运行，关闭浏览器不影响，同日只调度�
   assert.equal(data.store.recent().length, 2);
 });
 
+test('等待总控锁时跨过北京午夜，不提前运行或占用次日计划', async (context) => {
+  const data = fixture(context);
+  data.controller.configure(daily);
+  data.set('2026-12-06T15:59:59.999Z');
+  let released = false;
+  const delayed = createController({
+    now: data.now,
+    store: data.store,
+    lock() {
+      data.set('2026-12-06T16:00:00Z');
+      return () => {
+        released = true;
+      };
+    },
+  });
+  delayed.tick();
+  await delayed.close();
+  assert.equal(released, true);
+  assert.equal(data.store.recent().length, 0);
+  assert.equal(data.controller.plan().nextAt, '2026-12-07T00:30:00.000Z');
+  data.set('2026-12-07T00:30:00Z');
+  data.controller.tick();
+  await data.controller.wait();
+  assert.equal(data.store.recent()[0].status, 'completed');
+});
+
 test('只补当天，首次启用已经过去的时间从次日开始，关闭即取消后续计划', async (context) => {
   const data = fixture(context);
   data.set('2026-12-06T01:15:00Z');
@@ -87,6 +113,24 @@ test('只补当天，首次启用已经过去的时间从次日开始，关闭�
   data.set('2026-12-10T00:30:00Z');
   data.controller.tick();
   assert.equal(data.store.recent().length, 1);
+});
+
+test('旧计划自动兼容；多窗口保存冲突不能覆盖新值，定时触发不改变编辑版本', async (context) => {
+  const data = fixture(context);
+  data.store.saveSchedule({ ...daily, startOn: '2026-12-06', lastDay: '' });
+  const { revision } = data.controller.plan();
+  assert.equal(revision, 0);
+  const saved = data.controller.configure({ ...daily, revision, time: '08:45' });
+  data.restart();
+  assert.throws(
+    () => data.controller.configure({ ...daily, revision }),
+    (error) => error.status === 409,
+  );
+  assert.equal(data.controller.plan().time, '08:45');
+  data.set('2026-12-06T00:45:00Z');
+  data.controller.tick();
+  await data.controller.wait();
+  assert.equal(data.controller.plan().revision, saved.revision);
 });
 
 test('日期按东八区跨年，拒绝非法时间、类型及缺少的 A1/A2', (context) => {

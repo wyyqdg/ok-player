@@ -3,6 +3,7 @@ export type State =
 export type Profile = 'signin' | 'rewards' | 'full';
 export type RunSource = 'manual' | 'scheduled';
 export interface Schedule {
+  revision: number;
   enabled: boolean;
   time: string;
   profile: Profile;

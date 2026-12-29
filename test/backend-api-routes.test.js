@@ -268,6 +268,27 @@ test('五项签到实际加载上游模块，检查调用路径、身份隔离�
   );
 });
 
+test('上游复合模块的首个子请求触发限流后，不继续后面的请求', async () => {
+  const { RateLimitError } = require('../lib/task-runtime');
+  for (const failed of [{ status: 200, body: { code: 429 } }, { status: 429 }]) {
+    let requests = 0;
+    await assert.rejects(
+      invoke('/vip/sign', {}, async () => {
+        requests++;
+        return failed;
+      }),
+      RateLimitError,
+    );
+    assert.equal(requests, 1);
+  }
+  await assert.rejects(
+    invoke('/daily_signin', {}, async () => {
+      throw { status: 400, body: { code: 429, msg: 'fixture response' } };
+    }),
+    RateLimitError,
+  );
+});
+
 test('扫码登录使用真实上游封装和本地二维码生成，所有网络由替身接管', async () => {
   const request = async (uri, payload) => {
     assert.equal(payload.type, 3);

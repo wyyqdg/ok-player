@@ -144,8 +144,7 @@ runtime.runCli(
           0,
         );
       report.outcome = outcome;
-      report.previewsStopped =
-        process.env.TIMED_KEEP_PREVIEWS === '1' ? [] : closePreviews();
+      report.previewsStopped = process.env.TIMED_KEEP_PREVIEWS === '1' ? [] : closePreviews();
       save();
       console.log(JSON.stringify({ event: 'timed-session-finished', report }));
     }

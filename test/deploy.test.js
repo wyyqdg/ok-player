@@ -36,7 +36,7 @@ function fixture(context) {
       *) exit 99 ;;
     esac`,
     openssl: 'printf "%064x\\n" 42',
-    curl: 'exit "$CURL_STATUS"',
+    curl: 'echo "$HEALTH_RESPONSE"; exit "$CURL_STATUS"',
   };
   for (const [command, script] of Object.entries(mocks)) {
     fs.writeFileSync(
@@ -61,6 +61,7 @@ function fixture(context) {
           API_DIRTY: '',
           UP_STATUS: '0',
           CURL_STATUS: '0',
+          HEALTH_RESPONSE: '{"ok":true}',
           PULL_STATUS: '0',
           ...options,
         },
@@ -92,6 +93,23 @@ test('首次生成私有配置，按映射端口核验健康，重跑不改密�
   assert.equal(second.status, 0, second.output);
   assert.doesNotMatch(second.calls, /openssl/);
   assert.equal(fs.readFileSync(file('.env'), 'utf8'), config + 'PANEL_PORT=9444\n');
+});
+
+test('只读状态检查不创建配置、不更新仓库、不启动服务，拒绝错误页面', (context) => {
+  const { file, run } = fixture(context);
+  const args = ['--status'];
+  assert.equal(run(args).status, 1);
+  assert.equal(fs.existsSync(file('.env')), false);
+  const mockSecret = require('node:crypto').randomUUID();
+  const config = 'PANEL_SECRET=' + mockSecret + '\n';
+  fs.writeFileSync(file('.env'), config);
+  const result = run(args);
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /面板健康：http:\/\/127[.]0[.]0[.]1:9444/);
+  assert.ok(!result.output.includes(mockSecret));
+  assert.doesNotMatch(result.calls, /openssl|git pull|git submodule|docker compose up/);
+  assert.equal(fs.readFileSync(file('.env'), 'utf8'), config);
+  assert.equal(run(args, { HEALTH_RESPONSE: '<html>wrong service</html>' }).status, 1);
 });
 
 test('更新必须保留配置、工作区干净且能够快进', (context) => {

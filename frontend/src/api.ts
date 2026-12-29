@@ -53,7 +53,7 @@ export const api = {
   login: (secret: string) => call<{ ok: boolean }>('/login', { method: 'POST', body: { secret } }),
   logout: () => call('/logout', { method: 'POST' }),
   overview: (signal?: AbortSignal) => call<Overview>('/overview', { signal }),
-  saveSchedule: (value: Pick<Schedule, 'enabled' | 'time' | 'profile'>) =>
+  saveSchedule: (value: Pick<Schedule, 'enabled' | 'time' | 'profile' | 'revision'>) =>
     call<Schedule>('/schedule', { method: 'PUT', body: value }),
   run: (profile: Profile, mode: 'run' | 'check') =>
     call<{ id: number }>('/runs', { method: 'POST', body: { profile, mode } }),
@@ -62,9 +62,12 @@ export const api = {
     call<import('./types').Run>('/runs/' + id, { signal }),
   routes: (signal?: AbortSignal) => call<Route[]>('/routes', { signal }),
   qr: (id: string) =>
-    call<{ ticket: string; expires: number; image: string }>('/accounts/' + id + '/qr', {
-      method: 'POST',
-    }),
+    call<{ ticket: string; expires: number; ttlMs: number; image: string }>(
+      '/accounts/' + id + '/qr',
+      {
+        method: 'POST',
+      },
+    ),
   poll: (id: string, ticket: string) =>
     call<{ status: 'waiting' | 'scanned' | 'bound' | 'expired' }>('/accounts/' + id + '/poll', {
       method: 'POST',

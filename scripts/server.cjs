@@ -39,8 +39,7 @@ async function stop() {
   const timeout = setTimeout(() => process.exit(1), 15000);
   timeout.unref();
   const done = new Promise((resolve) => server.close(resolve));
-  await Promise.all([done, panel.controller.close()]);
-  await panel.close();
+  await panel.close(done);
   clearTimeout(timeout);
 }
 process.once('SIGTERM', stop);

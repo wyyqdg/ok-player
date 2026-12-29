@@ -18,7 +18,7 @@ function snapshot() {
     day: '2026-12-29',
     now: '2026-12-29T00:10:00.000Z',
     accounts: ['account3', 'account1', 'account2'].map((id) => ({ id, bound: id === 'account3' })),
-    schedule: { enabled: false, time: '08:30', profile: 'signin', nextAt: null },
+    schedule: { enabled: false, time: '08:30', profile: 'signin', nextAt: null, revision: 0 },
     workers: [],
     supportsPlayback: true,
     history: [],
@@ -83,7 +83,13 @@ function mount(context, options = {}) {
     }
     if (path === '/control/overview') return Response.json(data);
     if (path === '/control/schedule') {
-      data.schedule = { ...body, nextAt: body.enabled ? '2026-12-29T01:45:00Z' : null };
+      if (body.revision !== data.schedule.revision)
+        return Response.json({ error: '计划已更新' }, { status: 409 });
+      data.schedule = {
+        ...body,
+        revision: body.revision + 1,
+        nextAt: body.enabled ? '2026-12-29T01:45:00Z' : null,
+      };
       return Response.json(data.schedule);
     }
     if (path === '/control/routes')
@@ -173,6 +179,7 @@ test('首页计划与手动范围独立；轮询保留草稿；只绑定 A3 可�
   view.button('保存计划').click();
   await until(() => view.shown('已保存，下次运行'));
   assert.deepEqual(view.calls.find((call) => call.method === 'PUT').body, {
+    revision: 0,
     enabled: true,
     time: '09:45',
     profile: 'signin',
@@ -188,6 +195,23 @@ test('首页计划与手动范围独立；轮询保留草稿；只绑定 A3 可�
   await until(() => !view.button('保存计划').disabled);
   view.button('保存计划').click();
   await until(() => view.shown('自动运行已关闭'));
+});
+
+test('多窗口修改计划出现冲突，保留草稿直到手动采用最新配置', async (context) => {
+  const data = snapshot();
+  const view = mount(context, { data, hash: '#schedule' });
+  await until(() => view.button('保存计划'));
+  const field = view.find('input[type="time"]');
+  view.input(field, '09:40');
+  await until(() => view.button('撤销更改'));
+  data.schedule = { ...data.schedule, time: '10:15', revision: 1 };
+  view.button('保存计划').click();
+  await until(() => view.button('放弃草稿并使用最新计划'));
+  assert.equal(field.value, '09:40');
+  assert.equal(view.button('保存计划').disabled, true);
+  view.button('放弃草稿并使用最新计划').click();
+  await until(() => field.value === '10:15');
+  assert.equal(view.calls.filter((call) => call.method === 'PUT').length, 1);
 });
 
 test('只读核验展示真实状态、历史筛选和按编号停止，不触发写入运行', async (context) => {
@@ -255,6 +279,7 @@ test('扫码只使用所选位置，关闭撤销票据，确认后刷新绑定�
           ticket: 'ui-ticket',
           image: 'data:image/png;base64,AQ==',
           expires: Date.now() + 120000,
+          ttlMs: 120000,
         });
       if (path.endsWith('/cancel')) return Response.json({ ok: true });
       if (path.endsWith('/poll')) {
@@ -276,6 +301,44 @@ test('扫码只使用所选位置，关闭撤销票据，确认后刷新绑定�
     view.calls.filter((call) => call.path.endsWith('/poll')).map((call) => call.path),
     ['/control/accounts/account3/poll'],
   );
+});
+
+test('二维码使用服务端剩余时间，到期移除图片并停止轮询，可重新获取', async (context) => {
+  let issued = 0;
+  const view = mount(context, {
+    hash: '#accounts',
+    reply: ({ path }) => {
+      if (path.endsWith('/qr'))
+        return Response.json({
+          ticket: 'ticket-' + ++issued,
+          image: 'data:image/png;base64,AQ==',
+          ttlMs: issued === 1 ? 500 : 120000,
+        });
+      return Response.json({ ok: true });
+    },
+  });
+  await until(() => view.button('扫码绑定 A1'));
+  view.button('扫码绑定 A1').click();
+  await until(() => view.shown('二维码剩余 1 秒'));
+  await until(() => view.button('重新获取二维码'));
+  assert.equal(view.find('dialog img'), null);
+  assert.equal(
+    view.calls.some(({ path }) => path.endsWith('/poll')),
+    false,
+  );
+  view.button('重新获取二维码').click();
+  await until(() => view.find('dialog img'));
+  assert.equal(issued, 2);
+  view.window.dispatchEvent(new view.window.Event('pagehide'));
+  await until(() => view.button('重新获取二维码'));
+  view.window.dispatchEvent(new view.window.Event('pageshow'));
+  assert.equal(view.find('dialog img'), null);
+  assert.equal(issued, 2);
+  view.button('重新获取二维码').click();
+  await until(() => view.find('dialog img'));
+  assert.equal(issued, 3);
+  view.button('取消绑定').click();
+  await until(() => !view.find('dialog'));
 });
 
 test('目录分页、模块名过滤和登录失效，目录不调用任何原始接口', async (context) => {

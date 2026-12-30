@@ -8,6 +8,10 @@ import { SchedulePage } from './pages/Schedule';
 import { Accounts } from './pages/Accounts';
 import { Runs } from './pages/Runs';
 import { Routes } from './pages/Routes';
+import { Musicians } from './pages/Musicians';
+import { Signin } from './pages/Signin';
+import { Settings } from './pages/Settings';
+import { Playback } from './pages/Playback';
 import type { Overview } from './types';
 
 function Login({ refresh, issue }: { refresh: () => Promise<void>; issue: string }) {
@@ -70,9 +74,14 @@ function Login({ refresh, issue }: { refresh: () => Promise<void>; issue: string
 }
 function locationState() {
   const [key, part] = window.location.hash.slice(1).split('/');
-  const page = links.some(([name]) => key === name) ? key : 'home';
+  const page = links.some((link) => link.key === key) ? key : 'home';
   const id = Number(part);
-  return { page, runId: page === 'runs' && Number.isSafeInteger(id) && id > 0 ? id : null };
+  return {
+    page,
+    runId: page === 'runs' && Number.isSafeInteger(id) && id > 0 ? id : null,
+    artistId: page === 'playback' && Number.isSafeInteger(id) && id > 0 ? id : null,
+    background: page === 'playback' && part === 'background',
+  };
 }
 export default function App() {
   const [route, setRoute] = useState(locationState);
@@ -190,10 +199,21 @@ export default function App() {
       {error && <Notice kind="error">{error}。当前显示上次同步的状态，请刷新确认。</Notice>}
       {data.schedule.error && <Notice kind="error">定时调度：{data.schedule.error}</Notice>}
       {route.page === 'home' && <Home {...props} />}
+      {route.page === 'signin' && <Signin {...props} />}
+      {route.page === 'musicians' && <Musicians {...props} />}
+      {route.page === 'playback' && (
+        <Playback
+          {...props}
+          key={route.background ? 'background' : route.artistId}
+          initialArtist={route.artistId}
+          initialBackground={route.background}
+        />
+      )}
       {route.page === 'schedule' && <SchedulePage {...props} />}
       {route.page === 'accounts' && <Accounts {...props} />}
       {route.page === 'runs' && <Runs {...props} runId={route.runId} />}
       {route.page === 'routes' && <Routes data={data} />}
+      {route.page === 'settings' && <Settings {...props} />}
     </AppFrame>
   );
 }

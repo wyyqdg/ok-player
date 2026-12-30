@@ -75,6 +75,58 @@ test('重复签到若同时携带明确失败标志，不能写入当日已签�
   assert.equal(fs.existsSync(path.join(options.stateDir, 'last-signin-date')), false);
 });
 
+test('普通签到与音乐人任务独立，旧完整签到复用同日账本', async (context) => {
+  const { calls, options } = fixture(context);
+  const marker = path.join(options.stateDir, 'last-signin-date');
+  assert.equal((await runDaily({ ...options, profile: 'basic' })).status, 'completed');
+  assert.deepEqual(calls.splice(0), [
+    '/user/account',
+    '/daily_signin',
+    '/vip/sign',
+    '/yunbei/sign',
+    '/vip/growthpoint/getall',
+  ]);
+  assert.equal(fs.existsSync(marker), false);
+  const readOnly = await runDaily({ ...options, profile: 'musician', readOnly: true });
+  assert.equal(readOnly.status, 'pending');
+  assert.deepEqual(calls.splice(0), [
+    '/user/account',
+    '/musician/cloudbean',
+    '/musician/tasks',
+    '/musician/tasks/new',
+    '/musician/cloudbean',
+  ]);
+  const music = await runDaily({ ...options, profile: 'musician' });
+  assert.equal(music.status, 'completed');
+  assert.deepEqual(Object.keys(music.details.stages), ['signin', 'musician-rewards']);
+  assert.deepEqual(calls.splice(0), [
+    '/user/account',
+    '/musician/sign',
+    '/musician/cloudbean',
+    '/musician/tasks',
+    '/musician/tasks/new',
+    '/musician/cloudbean',
+  ]);
+  assert.equal(runtime.readText(marker), '2026-12-06');
+  await runDaily({ ...options, profile: 'signin' });
+  assert.deepEqual(calls, ['/user/account']);
+});
+
+test('旧版当日签到标记拆为不同任务后不会再提交签到', async (context) => {
+  const { calls, options } = fixture(context);
+  runtime.writeText(path.join(options.stateDir, 'last-signin-date'), '2026-12-06\n');
+  await runDaily({ ...options, profile: 'basic' });
+  await runDaily({ ...options, profile: 'musician' });
+  assert.deepEqual(calls, [
+    '/user/account',
+    '/user/account',
+    '/musician/cloudbean',
+    '/musician/tasks',
+    '/musician/tasks/new',
+    '/musician/cloudbean',
+  ]);
+});
+
 test('从仅签到切换到奖励范围不重签，不启动广告或播放', async (context) => {
   const { calls, options } = fixture(context);
   await runDaily({ ...options, profile: 'signin' });

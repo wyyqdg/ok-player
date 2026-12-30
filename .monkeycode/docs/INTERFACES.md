@@ -29,7 +29,7 @@
 
 `accounts` 包含 A3、A1、A2 及已绑定扩展位置。使用 `nextAccountId`（如 `account4`）进行新账号登录；核验身份前不创建空账号。`schedules` 列出各位置计划，`schedule` 为兼容旧客户端的 A3 计划。`queued` 只含当前手动批次尚未启动的账号位置，`historyAccountIds` 包括保留历史的已删除位置。历史按位置记录，旧位置重新绑定不会抹去过往记录。
 
-- 手动 `accountIds` 为非空、去重的位置数组，定时 `accountId` 为一个位置；兼容旧请求，省略时默认 A3。只允许 `signin` 和 `rewards` 批量，`pair` 为空数组。批次返回首个运行编号，后续账号各自创建记录，未启动的账号不记作已运行。
+- 手动 `accountIds` 为非空、去重的位置数组，定时 `accountId` 为一个位置；兼容旧请求，省略时默认 A3。`signin`、`basic`、`musician` 和 `rewards` 支持批量，`pair` 为空数组。批次返回首个运行编号，后续账号各自创建记录，未启动的账号不记作已运行。
 - `full` 只选一个执行账号，另传 `pair` 为 [房主位置, 成员位置]，三人不得相同。旧完整请求不传搭档时默认 A1/A2。`together` 只启动一起听，执行账号同时是 `pair` 第一位，例如 `{"mode":"check","profile":"together","accountIds":["account4"],"pair":["account4","account1"]}`。
 
 错误响应为 `{ "error": "…" }`。400 表示参数或格式不对，401 需重新登录，403 来源或请求格式不符，409 运行、二维码生成或身份冲突，422 账号或运行环境不满足要求，429 表示面板登录频率限制或上游明确限流。管理 API 和 HTML 禁止缓存；带哈希的构建资产可缓存。
@@ -37,6 +37,12 @@
 概览中的 `accountsRevision` 标识当前绑定列表，新增、解绑或重启服务时变化。新版面板在登录、运行、保存计划、编辑备注、解绑时回传该值，旧选择返回 409，须刷新后重新确认。概览与计划响应始终包含 `revision`，旧数据库读取时从 0 开始。新面板保存时回传该值；如果其他窗口已更新，返回 409，旧草稿保留供重新确认。成功保存递增版本，定时运行写入当天名额不改变编辑版本。旧客户端可省略版本，但不具备防覆盖能力。二维码以服务端到期为准，前端使用 `ttlMs` 倒计时，不依赖浏览器时钟准确性。
 
 短信及本人 CK 接口额外要求安全来源（HTTPS 或 localhost / 127.0.0.1 / ::1），显式配置的外部 API 也须 HTTPS 或回环地址。短信与二维码票据互不通用，绑定管理会话和账号位置；重登比对原 UID，各方式不能换号或重复绑定。短信最多验证 3 次，号码只保存摘要到进程内票据和频率计数，不写入账号文件。请求体不得写入反向代理或监控日志。面板及接口请求不自动重试；业务需额外验证时使用扫码。
+
+### 歌手和作品选择
+
+- `GET /control/artists?q=…`：按名字搜索，或用歌手 ID、网易云歌手主页查详情。用户 UID 和个人主页不是歌手 ID。只调用 `/cloudsearch`（`type=100`）或 `/artist/detail`，不访问输入的链接。
+- `GET /control/artists/:id/songs?offset=0`：每页最多 30 首署名包含目标歌手的歌曲，返回名称、编号、歌手和专辑文字、下一页偏移。只调用 `/artist/songs`。两个接口都要求登录面板，但不使用绑定账号的凭据或调用播放接口。
+- `overview.musicianSchedules` 为绑定账号的独立音乐人计划，`schedules` 仍为常规计划。保存时使用原 `PUT /control/schedule`，`profile: 'musician'` 选择音乐人计划；其他范围保存到常规计划。手动 `basic` 和 `musician` 都支持账号批次，`pair` 为空。
 
 ### 播放换号
 
@@ -88,7 +94,7 @@
 
 ## 命令行与服务
 
-- `node daily-ctl.js [--profile=signin|rewards|full] [--check | --status | --help]`：默认完整执行。`--status` 不访问平台，仅解释最近快照；`--check` 查询平台但不写业务状态。使用同一 Linux 文件锁，帮助和状态查询也可能创建锁文件。
+- `node daily-ctl.js [--profile=signin|basic|musician|rewards|full] [--check | --status | --help]`：默认完整执行。`--status` 不访问平台，仅解释最近快照；`--check` 查询平台但不写业务状态。使用同一 Linux 文件锁，帮助和状态查询也可能创建锁文件。
 - `node listen-loop.js --check`、`node acct3-listen-0822.js --check`、`node a3-random-play.js --check` 分别只核验一起听、私人 FM 和随机历史。省略 `--check` 将实际执行，独立入口不代替总控的依赖编排。
 - `PROJECT_STATE_DIR` 指定状态目录，`PROJECT_ACCOUNTS_FILE` 指定 CLI 账号文件。`DAILY_SETTLE_ATTEMPTS` 与 `DAILY_SETTLE_INTERVAL_MS` 默认分别为 6 和 25000，范围分别为 0–30 和 0–300000；`DAILY_STOP_AFTER_MINUTES` 只用于旧完整总控 CLI，并非面板计划开关。
 - 业务 CLI 退出码：0 完成或跳过，2 待完成，1 失败，75 外层锁冲突，130 / 143 收到取消信号。服务监督脚本的锁冲突为 1。

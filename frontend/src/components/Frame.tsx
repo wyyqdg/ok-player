@@ -14,7 +14,7 @@ import {
   RotateCw,
   X,
 } from 'lucide-react';
-import { links, localTime } from '../display';
+import { localTime, navigation as navigationGroups, pageTitle } from '../display';
 import { stageLabels, stateLabels, type Stage, type State } from '../types';
 
 const icons = {
@@ -233,19 +233,23 @@ export function AppFrame({ children, page, now, offline, onLogout, onRefresh }: 
             <X size={20} />
           </button>
         </div>
-        <div className="side-caption">工作台</div>
-        <nav aria-label="主导航">
-          {links.map(([key, label, Glyph]) => (
-            <a
-              key={key}
-              href={'#' + key}
-              className="nav-link"
-              aria-current={page === key ? 'page' : undefined}
-              onClick={() => setMenu(false)}
-            >
-              <Glyph size={19} aria-hidden="true" />
-              {label}
-            </a>
+        <nav aria-label="主导航" className="side-nav">
+          {navigationGroups.map((group) => (
+            <div className="nav-group" key={group.title}>
+              <div className="side-caption">{group.title}</div>
+              {group.links.map(({ key, label, icon: Glyph }) => (
+                <a
+                  key={key}
+                  href={'#' + key}
+                  className="nav-link"
+                  aria-current={page === key ? 'page' : undefined}
+                  onClick={() => setMenu(false)}
+                >
+                  <Glyph size={19} aria-hidden="true" />
+                  {label}
+                </a>
+              ))}
+            </div>
           ))}
         </nav>
         <div className="side-foot">
@@ -282,7 +286,7 @@ export function AppFrame({ children, page, now, offline, onLogout, onRefresh }: 
         </div>
         <div className="workspace">
           <header className="page-head row between">
-            <h1>{links.find(([key]) => key === page)?.[1]}</h1>
+            <h1>{pageTitle(page)}</h1>
             <div className="time-info row">
               <time dateTime={now}>北京时间 {localTime(now)}</time>
               <button

@@ -1,4 +1,6 @@
 export type TaskGroup = 'musician' | 'vip' | 'yunbei' | 'editor';
+export type Artist = { id: number; name: string };
+export type Song = Artist & { artists: string[]; album: string };
 export type TaskSection = {
   title: string;
   issue?: string;
@@ -11,7 +13,7 @@ export type TaskSection = {
 
 export type State =
   'completed' | 'failed' | 'pending' | 'running' | 'interrupted' | 'cancelled' | 'skipped';
-export type Profile = 'signin' | 'rewards' | 'full' | 'together' | 'solo';
+export type Profile = 'signin' | 'basic' | 'musician' | 'rewards' | 'full' | 'together' | 'solo';
 export type RunSource = 'manual' | 'scheduled';
 export interface Schedule {
   accountId: string;
@@ -29,6 +31,8 @@ export interface Account {
   remark?: string;
   bound: boolean;
   nickname?: string;
+  artistId?: number | null;
+  artistName?: string;
   suffix?: string;
   verifiedAt?: string | null;
   needsCheck?: boolean;
@@ -58,6 +62,7 @@ export interface Overview {
   day: string;
   schedule: Schedule;
   schedules: Schedule[];
+  musicianSchedules?: Schedule[];
   nextAccountId: string;
   queued: string[];
   historyAccountIds: string[];
@@ -89,6 +94,11 @@ export interface PanelProps {
 }
 export const profiles: Record<Profile, { label: string; hint: string }> = {
   signin: { label: '仅签到', hint: '为所选账号执行每日签到、VIP、云贝、成长值和音乐人签到。' },
+  basic: { label: '普通签到', hint: '只做每日签到、VIP、云贝和成长值，不调用音乐人或播放接口。' },
+  musician: {
+    label: '音乐人任务',
+    hint: '只做音乐人签到、周期与阶段奖励核验和领取。不执行普通账号签到或播放。',
+  },
   rewards: { label: '签到与领奖', hint: '在五项签到后，领取并核对音乐人和云贝奖励，不启动播放。' },
   solo: {
     label: '独立播放',
@@ -146,7 +156,7 @@ export function defaultPair(data: Overview, profile: Profile, accountId: string)
 }
 export function requirements(data: Overview, profile: Profile, ids: string[], pair: string[]) {
   if (playback(profile) && !data.supportsPlayback)
-    return '播放任务需要 Linux 服务器，当前可用仅签到或签到与领奖。';
+    return '后台播放任务需要 Linux 服务器。当前可用签到、音乐人任务、领奖和网页点播。';
   if (!ids.length) return '请至少选择一个执行账号。';
   if (profile === 'solo' && (ids.length !== 1 || pair.length)) return '独立播放只需选择一个账号。';
   if (

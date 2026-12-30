@@ -1,4 +1,4 @@
-import type { ApiFailure, Overview, Profile, Route, Schedule } from './types';
+import type { ApiFailure, Artist, Overview, Profile, Route, Schedule, Song } from './types';
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -79,6 +79,15 @@ export const api = {
   getRun: (id: number, signal?: AbortSignal) =>
     call<import('./types').Run>('/runs/' + id, { signal }),
   routes: (signal?: AbortSignal) => call<Route[]>('/routes', { signal }),
+  artists: (query: string, signal: AbortSignal) =>
+    call<Artist[]>('/artists?q=' + encodeURIComponent(query), { signal }),
+  songs: (id: number, offset: number, signal: AbortSignal) =>
+    call<{ songs: Song[]; nextOffset: number | null }>(
+      '/artists/' + id + '/songs?offset=' + offset,
+      {
+        signal,
+      },
+    ),
   tasks: (id: string, group: import('./types').TaskGroup, signal: AbortSignal) =>
     call<import('./types').TaskSection[]>('/accounts/' + id + '/tasks?group=' + group, { signal }),
   sendSms: (id: string, accountsRevision: string, phone: string, countrycode: string) =>

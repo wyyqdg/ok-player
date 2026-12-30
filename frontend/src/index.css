@@ -657,8 +657,24 @@ legend {
   background: #f2f4f9;
   border-radius: 12px;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
   padding: 4px;
+}
+.music-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.music-list .record-line {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.local-audio input {
+  display: block;
+  max-width: min(240px, 100%);
+}
+audio {
+  width: 100%;
 }
 .profile-select label {
   display: grid;
@@ -1164,6 +1180,259 @@ details[open] summary > svg {
 .task-items + .counter-row:not(:empty) {
   margin-top: 9px;
 }
+.side-nav .side-caption {
+  margin: 18px 14px 6px;
+}
+.side-nav .nav-group:first-child .side-caption {
+  margin-top: 34px;
+}
+.side-nav .nav-group {
+  display: grid;
+  gap: 5px;
+}
+.wrap {
+  flex-wrap: wrap;
+}
+.eyebrow {
+  letter-spacing: 0.08em;
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+}
+.dashboard {
+  animation: arrive 0.25s ease;
+}
+.dashboard-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 30px;
+  align-items: center;
+  overflow: hidden;
+  color: #f7f7ff;
+  background:
+    radial-gradient(circle at 88% 15%, #8f8fff 0, transparent 36%),
+    linear-gradient(116deg, #30338f 0%, #4a4cc9 58%, #6264df 100%);
+  padding: clamp(25px, 3vw, 38px);
+  position: relative;
+}
+.dashboard-intro h2 {
+  font-size: clamp(25px, 2.6vw, 34px);
+  color: #fff;
+  margin: 9px 0 5px;
+}
+.dashboard-intro p {
+  color: #e7e7ff;
+  font-size: 13px;
+}
+.dashboard-intro .actions {
+  margin-top: 22px;
+}
+.dashboard-intro .button.primary {
+  background: #fff;
+  color: var(--accent-dark);
+}
+.dashboard-now {
+  min-width: 178px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #ffffff2b;
+  background: #ffffff12;
+  border-radius: 14px;
+  padding: 16px;
+  font-size: 13px;
+}
+.dashboard-now small {
+  grid-column: 2;
+  color: #d8d9ff;
+}
+.signal-dot.idle {
+  background: #f0c968;
+  box-shadow: 0 0 0 4px #f0c9682b;
+}
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.metric {
+  display: flex;
+  gap: 12px;
+  padding: 18px;
+  align-items: flex-start;
+  min-width: 0;
+}
+.metric-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--accent-ink);
+  color: var(--accent-dark);
+  display: grid;
+  place-items: center;
+}
+.metric > div {
+  display: grid;
+  min-width: 0;
+}
+.metric span:not(.metric-icon) {
+  font-size: 12px;
+  color: var(--muted);
+}
+.metric b {
+  font-size: 23px;
+  line-height: 1.25;
+  margin: 1px 0;
+}
+.metric small {
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(300px, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+.quick-grid {
+  display: grid;
+  gap: 8px;
+}
+.quick-link {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 10px;
+  color: var(--text);
+}
+.quick-link:hover {
+  border-color: #c9caf7;
+  background: #fafaff;
+}
+.quick-link > span:nth-child(2) {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+.quick-link small {
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.signin-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(290px, 0.7fr);
+  gap: 22px;
+  align-items: start;
+  animation: arrive 0.25s ease;
+}
+.signin-runner > div:first-child h2 {
+  margin: 5px 0 3px;
+  font-size: 25px;
+}
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+  align-items: start;
+  animation: arrive 0.25s ease;
+}
+.setting-list {
+  display: grid;
+}
+.setting-list > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.setting-list > div:last-child {
+  border-bottom: 0;
+}
+.setting-list span {
+  color: var(--muted);
+}
+.setting-list b {
+  text-align: right;
+  overflow-wrap: anywhere;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.check-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 11px;
+}
+.check-list li {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.check-list svg {
+  flex: none;
+  color: #169472;
+  margin-top: 2px;
+}
+.section-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  background: #f2f4f9;
+  padding: 4px;
+  border-radius: 12px;
+}
+.section-tabs button {
+  border: 0;
+  background: transparent;
+  color: #59617a;
+  border-radius: 9px;
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.section-tabs button.active {
+  background: #fff;
+  color: var(--accent-dark);
+  box-shadow: 0 2px 7px #1b1e4914;
+}
+.selection-bar {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.selection-bar > div {
+  min-width: 0;
+}
+.selection-bar .actions {
+  margin: 0;
+}
+.empty.compact {
+  min-height: 96px;
+  padding: 6px;
+}
+@media (max-width: 1180px) {
+  .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dashboard-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @media (max-width: 1120px) {
   .workspace {
     padding-inline: 24px;
@@ -1224,6 +1493,21 @@ details[open] summary > svg {
   }
 }
 @media (max-width: 760px) {
+  .dashboard-hero,
+  .signin-grid,
+  .settings-grid,
+  .metric-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dashboard-now {
+    width: 100%;
+  }
+  .metric {
+    padding: 14px;
+  }
+  .section-tabs button {
+    flex: 1;
+  }
   .home-grid,
   .schedule-grid,
   .accounts-grid {
@@ -1306,13 +1590,7 @@ details[open] summary > svg {
 }
 @media (max-width: 500px) {
   .profile-select {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-  .profile-select label {
-    grid-column: span 2;
-  }
-  .profile-select label:nth-last-child(-n + 2) {
-    grid-column: span 3;
+    grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
   }
   .page-head {
     margin-bottom: 0;

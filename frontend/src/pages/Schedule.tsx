@@ -160,11 +160,13 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
             update({ profile: next, pair: defaultPair(data, next, accountId), autoSwitch: false });
           }}
         >
-          {Object.entries(profiles).map(([key, item]) => (
-            <option value={key} key={key}>
-              {item.label}
-            </option>
-          ))}
+          {Object.entries(profiles)
+            .filter(([key]) => key !== 'musician')
+            .map(([key, item]) => (
+              <option value={key} key={key}>
+                {item.label}
+              </option>
+            ))}
         </select>
       </label>
       <p className="hint">{profiles[profile].hint}</p>
@@ -239,18 +241,25 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
 export function SchedulePage(props: PanelProps) {
   const { data } = props;
   const recent = data.history.filter((run) => run.source === 'scheduled').slice(0, 3);
-  const enabled = data.schedules
+  const enabled = [...data.schedules, ...(data.musicianSchedules ?? [])]
     .filter((plan) => plan.enabled)
     .sort((left, right) => left.time.localeCompare(right.time));
   return (
     <div className="schedule-grid">
       <ScheduleForm {...props} />
       <div className="stack">
+        <p className="hint">
+          这里编辑签到和旧版后台播放计划。音乐人签到与奖励有独立计划，请前往
+          <a href="#musicians">音乐人管理 → 音乐人列表</a>。
+        </p>
         <section className="card pad stack">
           <h2>已启用计划 · {enabled.length}</h2>
           {enabled.length ? (
             enabled.map((plan) => (
-              <div className="record-line row between" key={plan.accountId}>
+              <div
+                className="record-line row between"
+                key={(plan.profile === 'musician' ? 'musician:' : 'regular:') + plan.accountId}
+              >
                 <span>
                   <b>
                     {symbolFor(plan.accountId)} · {profiles[plan.profile].label}
@@ -272,7 +281,9 @@ export function SchedulePage(props: PanelProps) {
           <div className="steps">
             <div>
               <b>按北京时间，每天一次</b>
-              <p>每个账号各有一份计划。相同时间的计划依次运行，关掉网页或退出面板不影响执行。</p>
+              <p>
+                每个账号的常规计划和音乐人计划分别调度。相同时间的任务依次运行，关闭网页不影响执行。
+              </p>
             </div>
             <div>
               <b>首次启用或更改时间</b>
@@ -287,7 +298,7 @@ export function SchedulePage(props: PanelProps) {
             <div>
               <b>关闭计划仅影响后续调度</b>
               <p>
-                已启动的总控和后台播放需在总控页分别停止。当天定时任务中断或失败后，请先只读核验，再决定是否手动重试。
+                已启动的任务可在运行记录停止，播放进程需在后台播放单独停止。当天任务中断或失败后，请先只读核验，再决定是否手动重试。
               </p>
             </div>
           </div>

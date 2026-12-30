@@ -240,7 +240,9 @@ export function Runs({ data, refresh, runId }: PanelProps & { runId: number | nu
       ) : (
         <div className="empty">
           <ClipboardList size={28} />
-          <p>{data.history.length ? '没有符合条件的记录' : '暂无记录，请先在总控页执行或核验。'}</p>
+          <p>
+            {data.history.length ? '没有符合条件的记录' : '暂无记录，可前往签到或音乐人管理核验。'}
+          </p>
         </div>
       )}
     </section>

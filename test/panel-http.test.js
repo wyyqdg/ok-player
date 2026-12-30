@@ -95,6 +95,90 @@ async function fixture(context, origin, options = {}) {
   };
 }
 
+test('歌手搜索和作品仅允许登录后查询，无账号凭据或平台写调用', async (context) => {
+  const calls = [];
+  const artist = { id: 901, name: '离线测试歌手', internal: 'not-public' };
+  const data = await fixture(context, undefined, {
+    async api(route, params) {
+      calls.push([route, params]);
+      if (route === '/artist/detail') return { code: 200, data: { artist } };
+      if (route === '/cloudsearch')
+        return { code: 200, result: { artists: [artist, artist, { id: 0 }] } };
+      if (route === '/artist/songs')
+        return {
+          code: 200,
+          more: params.offset === 0,
+          songs: [
+            {
+              id: 902,
+              name: '样例作品',
+              ar: [artist],
+              al: { name: '样例专辑' },
+              url: 'https://bad.example',
+            },
+            { id: 903, name: '非目标作品', artists: [{ id: 904, name: '无关歌手' }] },
+          ],
+        };
+      throw new Error('unexpected route');
+    },
+  });
+  assert.equal((await data.request('/artists?q=901')).status, 401);
+  assert.deepEqual(calls, []);
+  await data.login();
+  for (const value of [
+    'https://example.invalid/#/artist?id=901',
+    'https://music.163.com/#/user/home?id=901',
+    'https://music.163.com.evil.test/artist?id=901',
+    '0',
+  ])
+    assert.equal((await data.request('/artists?q=' + encodeURIComponent(value))).status, 400);
+  assert.equal((await data.request('/artists/901/songs?offset=3001')).status, 400);
+  assert.deepEqual(calls, []);
+  const expected = [{ id: 901, name: artist.name }];
+  assert.deepEqual((await data.request('/artists?q=901')).value, expected);
+  assert.deepEqual(
+    (
+      await data.request(
+        '/artists?q=' + encodeURIComponent('https://music.163.com/#/artist?id=901'),
+      )
+    ).value,
+    expected,
+  );
+  assert.deepEqual(
+    (await data.request('/artists?q=' + encodeURIComponent(artist.name))).value,
+    expected,
+  );
+  assert.deepEqual((await data.request('/artists/901/songs')).value, {
+    songs: [{ id: 902, name: '样例作品', artists: [artist.name], album: '样例专辑' }],
+    nextOffset: 30,
+  });
+  assert.equal((await data.request('/artists/901/songs?offset=30')).value.nextOffset, null);
+  assert.deepEqual(calls, [
+    ['/artist/detail', { id: 901 }],
+    ['/artist/detail', { id: 901 }],
+    ['/cloudsearch', { keywords: artist.name, type: 100, limit: 15 }],
+    ['/artist/songs', { id: 901, limit: 30, offset: 0, order: 'hot' }],
+    ['/artist/songs', { id: 901, limit: 30, offset: 30, order: 'hot' }],
+  ]);
+});
+
+test('作品查询遇到平台限流后临时停止请求，不使用登录账号重试', async (context) => {
+  let calls = 0;
+  const data = await fixture(context, undefined, {
+    async api() {
+      calls++;
+      return calls === 1 ? { code: 429 } : { code: 200, result: { artists: [] } };
+    },
+  });
+  await data.login();
+  assert.equal((await data.request('/artists?q=示例')).status, 429);
+  assert.equal((await data.request('/artists/901/songs')).status, 429);
+  assert.equal(calls, 1);
+  data.advance(60000);
+  assert.deepEqual((await data.request('/artists?q=示例')).value, []);
+  assert.equal(calls, 2);
+});
+
 async function bind(app, number, identity = number) {
   app.qr.code = 803;
   app.qr.slot = identity;
@@ -568,6 +652,32 @@ test('仅一起听只读模式核验两位搭档，不提交签到或启动进�
   const overview = (await app.request('/overview')).value;
   assert.equal(overview.latest.stages.together.status, 'pending');
   assert.ok(overview.workers.every((worker) => !worker.running));
+});
+
+test('音乐人计划独立阻止解绑，关闭后不影响常规计划', async (context) => {
+  const app = await fixture(context);
+  await app.login();
+  await bind(app, 3);
+  const plan = {
+    profile: 'musician',
+    accountId: 'account3',
+    enabled: true,
+    time: '09:15',
+    revision: 0,
+  };
+  assert.equal((await app.request('/schedule', 'PUT', plan)).status, 200);
+  const overview = (await app.request('/overview')).value;
+  assert.equal(
+    overview.musicianSchedules.find((item) => item.accountId === plan.accountId).enabled,
+    true,
+  );
+  assert.equal(overview.schedule.enabled, false);
+  assert.equal((await app.request('/accounts/account3', 'DELETE')).status, 409);
+  assert.equal(
+    (await app.request('/schedule', 'PUT', { ...plan, revision: 1, enabled: false })).status,
+    200,
+  );
+  assert.equal((await app.request('/accounts/account3', 'DELETE')).status, 200);
 });
 
 test('完整总控可交换搭档，单独一起听只需两人；计划引用的成员不可解绑', async (context) => {

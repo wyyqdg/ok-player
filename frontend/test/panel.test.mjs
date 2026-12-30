@@ -1,14 +1,22 @@
 import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { build } from 'vite';
 
 let bundle;
 before(async () => {
   const result = await build({
+    root: fileURLToPath(new URL('..', import.meta.url)),
     logLevel: 'silent',
-    build: { write: false, rolldownOptions: { input: 'src/main.tsx', output: { format: 'iife' } } },
+    build: {
+      write: false,
+      rolldownOptions: {
+        input: fileURLToPath(new URL('../src/main.tsx', import.meta.url)),
+        output: { format: 'iife' },
+      },
+    },
   });
   bundle = result.output.find((item) => item.type === 'chunk' && item.isEntry).code;
 });
@@ -106,8 +114,18 @@ function mount(context, options = {}) {
             time: '08:30',
             nextAt: null,
           });
-    if (path === '/control/overview')
+    if (path === '/control/overview') {
+      await options.beforeOverview?.();
       return Response.json({ ...data, schedules: data.accounts.map((entry) => planFor(entry.id)) });
+    }
+    if (path === '/control/schedule' && body.profile === 'musician') {
+      const index = data.musicianSchedules.findIndex((item) => item.accountId === body.accountId);
+      const previous = data.musicianSchedules[index];
+      if (body.revision !== previous.revision)
+        return Response.json({ error: '计划已更新' }, { status: 409 });
+      data.musicianSchedules[index] = { ...previous, ...body, revision: body.revision + 1 };
+      return Response.json(data.musicianSchedules[index]);
+    }
     if (path === '/control/schedule') {
       if (body.revision !== planFor(body.accountId).revision)
         return Response.json({ error: '计划已更新' }, { status: 409 });
@@ -179,6 +197,8 @@ test('未登录不展示总控，错误密钥、登录、退出及请求约束',
   view.input(field, 'demo-for-ui-test-only');
   await wait(10);
   view.button('登录面板').click();
+  await until(() => view.find('a[href="#signin"]'));
+  view.go('signin');
   await until(() => view.button('立即签到'));
   assert.equal(view.window.localStorage.length, 0);
   assert.equal(view.window.sessionStorage.length, 0);
@@ -191,12 +211,215 @@ test('未登录不展示总控，错误密钥、登录、退出及请求约束',
   }
 });
 
-test('首页计划与手动范围独立；轮询保留草稿；只绑定 A3 可启用定时签到', async (context) => {
+test('音乐人任务可多选、默认先检查，计划不覆盖普通签到', async (context) => {
+  const data = snapshot();
+  data.accounts.push({ id: 'account4', bound: true });
+  data.musicianSchedules = ['account3', 'account4'].map((accountId) => ({
+    ...data.schedule,
+    accountId,
+    profile: 'musician',
+  }));
+  const view = mount(context, { data, hash: '#musicians' });
+  await until(() => view.button('任务'));
+  view.button('任务').click();
+  await until(() => view.button('只读核验'));
+  assert.equal(view.button('只读核验').disabled, true);
+  view.button('全选账号').click();
+  await until(() => !view.button('只读核验').disabled);
+  view.button('只读核验').click();
+  await until(() => view.calls.some((call) => call.path === '/control/runs'));
+  assert.deepEqual(view.calls.find((call) => call.path === '/control/runs').body, {
+    profile: 'musician',
+    mode: 'check',
+    accountIds: ['account3', 'account4'],
+    pair: [],
+    accountsRevision: 'first',
+  });
+  view.button('音乐人列表').click();
+  await until(() => view.find('form[aria-label="A4 音乐人定时"]'));
+  const form = view.find('form[aria-label="A4 音乐人定时"]');
+  view.input(form.querySelector('input[type="time"]'), '09:15');
+  form.querySelector('input[type="checkbox"]').click();
+  await until(() => !form.querySelector('button').disabled);
+  form.querySelector('button').click();
+  await until(() => data.musicianSchedules[1].enabled);
+  assert.equal(data.musicianSchedules[1].time, '09:15');
+  assert.equal(data.musicianSchedules[0].enabled, false);
+  assert.equal(data.schedule.profile, 'signin');
+  assert.equal(data.schedule.enabled, false);
+  view.go('schedule');
+  await until(() => view.shown('已启用计划 · 1') && view.shown('09:15'));
+});
+
+test('音乐人旧计划草稿和旧任务选择不能在其他窗口更新后提交', async (context) => {
+  const data = snapshot();
+  data.musicianSchedules = [{ ...data.schedule, profile: 'musician' }];
+  const view = mount(context, { data, hash: '#musicians' });
+  await until(() => view.find('form[aria-label="A3 音乐人定时"]'));
+  const time = view.find('[aria-label="音乐人定时时间"]');
+  view.input(time, '09:15');
+  await until(() => !view.button('保存音乐人计划').disabled);
+  data.musicianSchedules[0] = { ...data.musicianSchedules[0], revision: 2, time: '10:30' };
+  view.find('[aria-label="刷新状态"]').click();
+  await until(() => view.button('使用最新音乐人计划'));
+  assert.equal(time.value, '09:15');
+  assert.equal(time.closest('fieldset').disabled, true);
+  view.button('使用最新音乐人计划').click();
+  await until(() => time.value === '10:30');
+  view.button('任务').click();
+  const account = () => view.find('input[name="musician-account"][value="account3"]');
+  await until(account);
+  account().click();
+  await until(() => !view.button('执行音乐人任务').disabled);
+  data.accountsRevision = 'second';
+  view.find('[aria-label="刷新状态"]').click();
+  await until(() => view.button('清空并重新选择'));
+  assert.ok(view.button('执行音乐人任务').disabled);
+  view.button('清空并重新选择').click();
+  await until(() => !view.button('清空并重新选择'));
+  assert.ok(view.button('只读核验').disabled);
+  assert.ok(view.calls.every((call) => call.method === 'GET'));
+});
+
+test('账号页显示两种计划，其他窗口启用音乐人计划时不能再确认解绑', async (context) => {
+  const data = snapshot();
+  const view = mount(context, { data, hash: '#accounts' });
+  await until(() => view.button('解绑'));
+  view.button('解绑').click();
+  await until(() => view.button('确认解绑'));
+  data.musicianSchedules = [
+    { ...data.schedule, enabled: true, profile: 'musician', time: '09:15' },
+  ];
+  view.button('刷新状态').click();
+  await until(() => view.shown('每天 09:15 · 音乐人任务'));
+  assert.ok(view.button('确认解绑').disabled);
+  view.button('取消').click();
+  await until(() => !view.button('确认解绑'));
+  assert.ok(view.button('解绑').disabled);
+  assert.ok(view.find('.account-card a[href="#musicians"]'));
+  data.schedule.enabled = true;
+  view.button('刷新状态').click();
+  await until(() => view.shown('每天 08:30 · 仅签到'));
+  assert.ok(view.shown('每天 09:15 · 音乐人任务'));
+  assert.ok(view.find('.account-card a[href="#schedule"]'));
+  assert.ok(view.calls.every((call) => call.method === 'GET'));
+});
+
+test('音乐人清单在其他窗口换号后关闭，不沿用旧身份结果', async (context) => {
+  const data = snapshot();
+  const view = mount(context, {
+    data,
+    hash: '#musicians',
+    reply: () => Response.json([{ title: '原账号任务', rows: [] }]),
+  });
+  await until(() => view.button('查看音乐人任务'));
+  view.button('查看音乐人任务').click();
+  await until(() => view.shown('原账号任务'));
+  data.accountsRevision = 'second';
+  view.button('刷新状态').click();
+  await until(() => !view.find('dialog'));
+  assert.ok(!view.shown('原账号任务'));
+  assert.ok(view.calls.every((call) => call.method === 'GET'));
+});
+
+test('迟到的搜索响应不会覆盖手动选中的歌手，空结果不显示旧作品', async (context) => {
+  const data = snapshot();
+  data.accounts[0].artistId = 901;
+  data.accounts[0].artistName = '手选歌手';
+  const slow = Promise.withResolvers();
+  const view = mount(context, {
+    data,
+    hash: '#playback',
+    reply: ({ path }) => {
+      if (path.endsWith('?q=slow')) return slow.promise;
+      if (path.endsWith('?q=empty')) return Response.json([]);
+      return Response.json({
+        songs: [{ id: 902, name: '手选作品', artists: ['手选歌手'], album: '' }],
+        nextOffset: null,
+      });
+    },
+  });
+  await until(() => view.button('手选歌手'));
+  const input = view.find('input[aria-label="歌手名、ID 或主页"]');
+  view.input(input, 'slow');
+  await until(() => !view.button('查找歌手').disabled);
+  view.button('查找歌手').click();
+  await until(() => view.button('查询中…'));
+  view.button('手选歌手').click();
+  await until(() => view.shown('手选作品'));
+  slow.resolve(Response.json([{ id: 905, name: '过期歌手' }]));
+  await wait(25);
+  assert.ok(!view.shown('过期歌手'));
+  assert.ok(!view.calls.some((call) => call.path.includes('/905/songs')));
+  view.input(input, 'empty');
+  await until(() => input.value === 'empty');
+  view.button('查找歌手').click();
+  await until(() => view.shown('没有匹配的歌手'));
+  assert.ok(!view.shown('手选作品'));
+});
+
+test('跨歌手选曲后把同一清单分配给六个听众，不提交播放或任务请求', async (context) => {
+  const data = snapshot();
+  data.accounts = Array.from({ length: 6 }, (_, index) => ({
+    id: 'account' + (index + 1),
+    bound: true,
+  }));
+  data.accounts[2].artistId = 901;
+  data.accounts[2].artistName = '本人的歌手主页';
+  const view = mount(context, {
+    data,
+    hash: '#playback',
+    reply: ({ path }) => {
+      if (path.startsWith('/control/artists?q='))
+        return Response.json([{ id: 905, name: '另一位歌手' }]);
+      if (path.endsWith('901/songs?offset=0'))
+        return Response.json({
+          songs: [{ id: 902, name: '第一首', artists: ['歌手一'], album: '专辑一' }],
+          nextOffset: null,
+        });
+      if (path.endsWith('905/songs?offset=0'))
+        return Response.json({
+          songs: [{ id: 906, name: '第二首', artists: ['歌手二'], album: '专辑二' }],
+          nextOffset: null,
+        });
+      return Response.json({ error: '未知读请求' }, { status: 404 });
+    },
+  });
+  await until(() => view.button('本人的歌手主页'));
+  view.button('本人的歌手主页').click();
+  await until(() => view.shown('第一首'));
+  view.button('选择本页全部作品').click();
+  view.input(view.find('input[aria-label="歌手名、ID 或主页"]'), '另一位歌手');
+  await until(() => !view.button('查找歌手').disabled);
+  view.button('查找歌手').click();
+  await until(() => view.shown('第二首'));
+  view.button('选择本页全部作品').click();
+  await until(() => view.shown('已选 2 首作品'));
+  view.button('下一步：选择听众').click();
+  await until(() => view.shown('分配听歌清单'));
+  view.button('全选账号').click();
+  await until(() => view.shown('听众账号 · 已选 6'));
+  view.button('添加到听众清单').click();
+  await until(() => view.shown('已为 A1、A2、A3、A4、A5、A6'));
+  const queue = view.find('select[aria-label="查看听众清单"]');
+  assert.equal(queue.options.length, 7);
+  assert.ok([...queue.options].slice(1).every((entry) => entry.textContent.endsWith('2 首')));
+  view.input(queue, 'account6');
+  await until(() => view.find('a[href="https://music.163.com/#/song?id=902"]'));
+  assert.ok(view.find('a[href="https://music.163.com/#/song?id=906"]'));
+  view.button('移除 第一首').click();
+  await until(() => queue.selectedOptions[0].textContent.endsWith('1 首'));
+  assert.equal(queue.options[1].textContent.endsWith('2 首'), true);
+  assert.ok(view.calls.every((call) => call.method === 'GET'));
+});
+
+test('数据总览只读展示；定时任务轮询保留草稿并可启用', async (context) => {
   const view = mount(context);
+  await until(() => view.shown('已绑定账号') && view.shown('打开签到管理'));
+  assert.equal(view.button('保存计划'), undefined);
+  assert.equal(view.button('立即签到'), undefined);
+  view.go('schedule');
   await until(() => view.button('保存计划'));
-  view.find('input[value="full"]').click();
-  await until(() => view.shown('请先绑定 A1、A2'));
-  assert.equal(view.button('运行完整总控').disabled, true);
   view.find('input[role="switch"]').click();
   view.input(view.find('input[type="time"]'), '09:45');
   await until(() => !view.button('保存计划').disabled);
@@ -215,7 +438,6 @@ test('首页计划与手动范围独立；轮询保留草稿；只绑定 A3 可�
     time: '09:45',
     profile: 'signin',
   });
-  view.go('schedule');
   await until(() => view.shown('按北京时间，每天一次'));
   assert.ok(view.shown('09:45'));
   assert.equal(
@@ -247,6 +469,7 @@ test('多窗口修改计划出现冲突，保留草稿直到手动采用最新�
 
 test('只读核验展示真实状态、历史筛选和按编号停止，不触发写入运行', async (context) => {
   const view = mount(context, {
+    hash: '#signin',
     reply: ({ path, data }) => {
       if (path === '/control/runs') {
         data.latest = {
@@ -308,6 +531,57 @@ test('只读核验展示真实状态、历史筛选和按编号停止，不触�
   );
 });
 
+test('后台完整总控保留手动入口，角色互换需确认且不接替其他组合', async (context) => {
+  const data = snapshot();
+  data.accounts = [3, 1, 2, 4].map((number) => ({ id: 'account' + number, bound: true }));
+  const view = mount(context, {
+    data,
+    hash: '#playback/background',
+    reply: () => Response.json({ id: 1 }),
+  });
+  const runs = () => view.calls.filter((call) => call.path === '/control/runs');
+  await until(() => view.find('input[value="full"]'));
+  view.find('input[value="full"]').click();
+  await until(() => view.shown('主账号：A3 · 房主：A1 · 成员：A2'));
+  view.find('input[name="playback-account"][value="account1"]').click();
+  await until(() => view.shown('主账号：A1 · 房主：A3 · 成员：A2'));
+  view.button('只读核验').click();
+  await until(
+    () =>
+      runs().length === 1 &&
+      view.calls.filter((call) => call.path === '/control/overview').length > 1 &&
+      !view.button('运行完整总控').disabled,
+  );
+  assert.equal(runs()[0].body.mode, 'check');
+  view.button('运行完整总控').click();
+  await until(() => view.button('确认运行总控'));
+  view.button('取消').click();
+  await until(() => !view.button('确认运行总控'));
+  assert.equal(runs().length, 1);
+  view.button('运行完整总控').click();
+  await until(() => view.button('确认运行总控'));
+  view.button('确认运行总控').click();
+  await until(
+    () =>
+      runs().length === 2 &&
+      view.calls.filter((call) => call.path === '/control/overview').length > 2 &&
+      !view.button('运行完整总控').disabled,
+  );
+  assert.deepEqual(runs()[1].body, {
+    profile: 'full',
+    mode: 'run',
+    accountIds: ['account1'],
+    pair: ['account3', 'account2'],
+    accountsRevision: 'first',
+  });
+  data.workers = [{ kind: 'a3', running: true, instance: 'other', slots: ['account4'] }];
+  view.button('刷新状态').click();
+  await until(() => view.shown('完整总控不能替换'));
+  assert.ok(view.button('运行完整总控').disabled);
+  assert.ok(!view.button('只读核验').disabled);
+  assert.equal(runs().length, 2);
+});
+
 test('切换独立播放需确认，取消不操作，房主和成员可以互换', async (context) => {
   const data = snapshot();
   data.accounts = [3, 1, 2, 4, 5, 6].map((number) => ({ id: 'account' + number, bound: true }));
@@ -315,10 +589,12 @@ test('切换独立播放需确认，取消不操作，房主和成员可以互�
     { kind: 'a3', running: true, instance: 'solo-first', slots: ['account3'] },
     { kind: 'together', running: true, instance: 'pair-first', slots: ['account1', 'account2'] },
   ];
-  const view = mount(context, { data, reply: () => Response.json({ id: 1 }) });
+  const view = mount(context, { data, hash: '#playback', reply: () => Response.json({ id: 1 }) });
   const choose = (id) =>
-    view.find('input[name="manual-account"][value="account' + id + '"]').click();
+    view.find('input[name="playback-account"][value="account' + id + '"]').click();
   const requests = () => view.calls.filter((call) => call.path === '/control/runs');
+  await until(() => view.button('后台播放'));
+  view.button('后台播放').click();
   await until(() => view.find('input[value="solo"]'));
   view.find('input[value="solo"]').click();
   await until(() => view.shown('独立播放：A3'));
@@ -394,19 +670,21 @@ test('定时独立播放需主动勾选换号；切换任务范围后取消原�
   assert.equal(data.otherPlans.account4.profile, 'solo');
 });
 
-test('手动批量勾选、搭档顺序和每个账号的定时草稿彼此独立', async (context) => {
+test('签到管理支持批量勾选，且不覆盖每个账号的定时草稿', async (context) => {
   const data = snapshot();
   data.accounts.forEach((entry) => {
     entry.bound = true;
   });
   data.accounts.push({ id: 'account4', bound: true, remark: '通勤' });
-  const view = mount(context, { data, reply: () => Response.json({ id: 1 }) });
+  const view = mount(context, { data, hash: '#signin', reply: () => Response.json({ id: 1 }) });
   await until(() => view.shown('通勤'));
-  const choose = (id) => view.find('input[name="manual-account"][value="' + id + '"]').click();
+  const choose = (id) => view.find('input[name="signin-account"][value="' + id + '"]').click();
   const runs = () => view.calls.filter((call) => call.path === '/control/runs');
   choose('account4');
   await until(() => view.shown('A3 → A4'));
   view.button('立即签到').click();
+  await until(() => view.button('确认执行'));
+  view.button('确认执行').click();
   await until(() => view.calls.filter((call) => call.path === '/control/overview').length > 1);
   await until(() => runs().length === 1 && !view.button('立即签到').disabled);
   assert.deepEqual(runs()[0].body.accountIds, ['account3', 'account4']);
@@ -416,27 +694,8 @@ test('手动批量勾选、搭档顺序和每个账号的定时草稿彼此独�
   await until(() => view.button('立即签到').disabled);
   choose('account4');
   await until(() => !view.button('立即签到').disabled);
-  view.find('input[value="full"]').click();
-  await until(() => view.button('交换房主与成员'));
-  view.button('交换房主与成员').click();
-  await until(() => view.find('[aria-label="一起听房主"]').value === 'account1');
-  view.button('只读核验').click();
-  await until(() => view.calls.filter((call) => call.path === '/control/overview').length > 2);
-  await until(() => runs().length === 2 && !view.button('只读核验').disabled);
-  assert.deepEqual(runs()[1].body, {
-    mode: 'check',
-    profile: 'full',
-    accountIds: ['account4'],
-    accountsRevision: 'first',
-    pair: ['account1', 'account3'],
-  });
-  view.find('input[value="together"]').click();
-  await until(() => view.button('启动一起听'));
-  view.input(view.find('[aria-label="一起听成员"]'), 'account2');
-  await wait(20);
-  view.button('只读核验').click();
-  await until(() => runs().length === 3);
-  assert.deepEqual(runs()[2].body.pair, ['account4', 'account2']);
+  view.go('schedule');
+  await until(() => view.button('保存计划'));
   const target = view.find('[aria-label="定时账号"]');
   view.input(target, 'account4');
   await until(() => target.value === 'account4');
@@ -452,17 +711,14 @@ test('手动批量勾选、搭档顺序和每个账号的定时草稿彼此独�
   await until(() => view.find('input[type="time"]').value === '08:30');
 });
 
-test('其他窗口换号后阻止旧计划草稿和手动选择，需显式重新选择', async (context) => {
+test('其他窗口换号后阻止旧签到选择，需显式重新选择', async (context) => {
   const data = snapshot();
-  const view = mount(context, { data });
-  await until(() => view.button('保存计划'));
-  view.find('input[role="switch"]').click();
-  await until(() => !view.button('保存计划').disabled);
+  const view = mount(context, { data, hash: '#signin' });
+  await until(() => view.button('立即签到'));
   data.accountsRevision = 'second';
   view.find('[aria-label="刷新状态"]').click();
   await until(() => view.button('重置并重新选择'));
   assert.equal(view.button('立即签到').disabled, true);
-  assert.equal(view.button('保存计划').disabled, true);
   view.button('重置并重新选择').click();
   await until(() => !view.button('立即签到').disabled);
   assert.equal(view.calls.filter((call) => call.method !== 'GET').length, 0);
@@ -513,14 +769,16 @@ test('按账号查看图文笔记和云贝任务，仅按需查询，切换分�
   assert.ok(view.calls.every((call) => call.method === 'GET'));
 });
 
-test('添加第四个账号、编辑备注、按账号读取历史', async (context) => {
+test('添加第四个账号后等待列表刷新再开放下一次绑定、编辑备注和历史查询', async (context) => {
   const data = snapshot();
+  const refreshed = Promise.withResolvers();
   data.accounts.forEach((entry) => {
     entry.bound = true;
   });
   const view = mount(context, {
     data,
     hash: '#accounts',
+    beforeOverview: () => (data.nextAccountId === 'account5' ? refreshed.promise : undefined),
     reply: ({ path, body }) => {
       if (path.endsWith('/account4/qr'))
         return Response.json({
@@ -557,8 +815,18 @@ test('添加第四个账号、编辑备注、按账号读取历史', async (cont
   view.button('添加账号').click();
   await until(() => view.button('扫码登录'));
   view.button('扫码登录').click();
+  await until(() => view.shown('绑定成功，正在同步账号列表'));
+  try {
+    assert.equal(view.button('添加账号').disabled, true);
+    assert.equal(view.button('重新登录 A1').disabled, true);
+    view.button('添加账号').click();
+    assert.equal(view.find('dialog'), null);
+  } finally {
+    refreshed.resolve();
+  }
   await until(() => view.shown('A4 已通过身份核验并绑定'));
   await until(() => view.find('.account-card:last-child .link-button'));
+  await until(() => !view.button('添加账号').disabled);
   view.find('.account-card:last-child .link-button').click();
   await until(() => view.find('dialog input'));
   view.input(view.find('dialog input'), '通勤');
@@ -749,6 +1017,31 @@ test('二维码使用服务端剩余时间，到期移除图片并停止轮询�
   assert.equal(issued, 3);
   view.button('取消绑定').click();
   await until(() => !view.find('dialog'));
+});
+
+test('导航按工作台、任务、播放、自动化、系统分组，设置页只读展示部署信息', async (context) => {
+  const view = mount(context, { hash: '#settings' });
+  await until(() => view.shown('部署与维护'));
+  const groups = [...view.window.document.querySelectorAll('.nav-group')].map((group) =>
+    group.querySelector('.side-caption').textContent.trim(),
+  );
+  assert.deepEqual(groups, ['工作台', '任务', '播放', '自动化', '系统']);
+  for (const href of [
+    '#home',
+    '#accounts',
+    '#signin',
+    '#musicians',
+    '#playback',
+    '#schedule',
+    '#runs',
+    '#routes',
+    '#settings',
+  ])
+    assert.ok(view.find('a[href="' + href + '"]'), href);
+  assert.ok(view.shown('4.42.1'));
+  assert.ok(view.shown('127.0.0.1:8787'));
+  assert.ok(view.shown('Docker Compose'));
+  assert.ok(view.calls.every((call) => call.method === 'GET'));
 });
 
 test('目录分页、模块名过滤和登录失效，目录不调用任何原始接口', async (context) => {

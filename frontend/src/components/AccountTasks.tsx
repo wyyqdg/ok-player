@@ -67,8 +67,16 @@ function TaskList({ id, group }: { id: string; group: TaskGroup }) {
   );
 }
 
-export function AccountTasks({ id, close }: { id: string; close: () => void }) {
-  const [group, setGroup] = useState<TaskGroup>('musician');
+export function AccountTasks({
+  id,
+  close,
+  initialGroup = 'musician',
+}: {
+  id: string;
+  close: () => void;
+  initialGroup?: TaskGroup;
+}) {
+  const [group, setGroup] = useState<TaskGroup>(initialGroup);
   const [version, setVersion] = useState(0);
   return (
     <Dialog title={symbolFor(id) + ' · 任务清单'} close={close}>

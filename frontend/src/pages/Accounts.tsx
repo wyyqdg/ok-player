@@ -15,7 +15,6 @@ import { api, failure } from '../api';
 import { symbolFor, profiles, type Account, type PanelProps } from '../types';
 import { Dialog, Notice } from '../components/Frame';
 import { localTime } from '../display';
-import { Workers } from '../components/RunActions';
 import { AccountLogin } from '../components/AccountLogin';
 import { AccountTasks } from '../components/AccountTasks';
 
@@ -169,11 +168,20 @@ export function Accounts(props: PanelProps) {
     .filter((worker) => worker.running)
     .flatMap((worker) => worker.slots ?? []);
   const disabled = Boolean(locked || busy);
+  const regularPlans = data.schedules.filter((plan) => plan.enabled);
+  const regularSlots = new Set(regularPlans.flatMap((plan) => [plan.accountId, ...plan.pair]));
+  const musicianPlans = new Map(
+    data.musicianSchedules?.filter((plan) => plan.enabled).map((plan) => [plan.accountId, plan]),
+  );
   const bound = useCallback(() => {
     setLogin(null);
-    setMessage(login?.symbol + ' 已通过身份核验并绑定。');
+    setBusy('binding');
+    setMessage('绑定成功，正在同步账号列表…');
     setIssue('');
-    void refresh();
+    void refresh().finally(() => {
+      setMessage(login?.symbol + ' 已通过身份核验并绑定。');
+      setBusy('');
+    });
   }, [login, refresh]);
   async function perform(key: string, operation: () => Promise<string>) {
     if (disabled) return;
@@ -231,27 +239,26 @@ export function Accounts(props: PanelProps) {
       </div>
       {locked ? (
         <Notice>
-          总控正在运行。请等待完成或在<a href="#home">总控概览</a>停止任务，再修改账号。
+          总控正在运行。请等待完成或在<a href="#signin">签到管理</a>停止任务，再修改账号。
         </Notice>
       ) : (
         playing.length > 0 && (
           <Notice>
-            正在播放的账号暂时锁定。可继续添加和管理其他账号，或在<a href="#home">总控概览</a>
-            切换播放。
+            正在播放的账号暂时锁定。可继续添加和管理其他账号，或在
+            <a href="#playback/background">后台播放</a>切换或停止播放。
           </Notice>
         )
       )}
-      <Workers {...props} />
       {issue && <Notice kind="error">{issue}</Notice>}
       {message && <Notice kind="success">{message}</Notice>}
       <div className="accounts-grid">
         {data.accounts.map((entry) => {
           const slot = describe(entry);
           const unavailable = disabled || playing.includes(slot.id);
-          const plan = data.schedules.find((item) => item.accountId === entry.id);
-          const inUse = data.schedules.some(
-            (item) => item.enabled && (item.accountId === slot.id || item.pair.includes(slot.id)),
-          );
+          const plan = regularPlans.find((item) => item.accountId === slot.id);
+          const musician = musicianPlans.get(slot.id);
+          const regular = regularSlots.has(slot.id);
+          const inUse = regular || Boolean(musician);
           return (
             <section className="account-card card pad stack" key={slot.id}>
               <div className="row between">
@@ -274,17 +281,29 @@ export function Accounts(props: PanelProps) {
               <div>
                 <h2>{slot.title}</h2>
                 <p className="hint">
-                  {plan?.enabled
-                    ? '每天 ' + plan.time + ' · ' + profiles[plan.profile].label
-                    : entry.bound
-                      ? '尚未启用定时计划'
-                      : '绑定后可在总控中选择此账号'}
+                  {plan && '每天 ' + plan.time + ' · ' + profiles[plan.profile].label}
+                  {regular && !plan && '参与一起听定时计划'}
+                  {regular && musician && <br />}
+                  {musician && '每天 ' + musician.time + ' · 音乐人任务'}
+                  {!inUse && (entry.bound ? '尚未启用定时计划' : '绑定后可在总控中选择此账号')}
                 </p>
               </div>
               <div className="identity">
                 {entry?.bound ? (
                   <>
                     {entry.remark && <b>{entry.nickname || '网易云账号'}</b>}
+                    {entry.artistId && (
+                      <p>
+                        歌手主页：
+                        <a
+                          href={'https://music.163.com/#/artist?id=' + entry.artistId}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {entry.artistName || '在网易云查看'}
+                        </a>
+                      </p>
+                    )}
                     <p>UID 尾号 {entry.suffix}</p>
                     <p>上次核验：{localTime(entry.verifiedAt, '暂无记录')}</p>
                     <button
@@ -360,7 +379,10 @@ export function Accounts(props: PanelProps) {
               )}
               {inUse && (
                 <p className="hint fine">
-                  定时计划正在使用，<a href="#schedule">调整计划</a>后可解绑。
+                  解绑前请先关闭或调整
+                  {regular && <a href="#schedule">常规计划</a>}
+                  {regular && musician && '和'}
+                  {musician && <a href="#musicians">音乐人计划</a>}。
                 </p>
               )}
             </section>
@@ -444,7 +466,7 @@ export function Accounts(props: PanelProps) {
           <QrLogin slot={login} onBound={bound} />
         </AccountLogin>
       )}
-      {remove && (
+      {remove && remove.revision === data.accountsRevision && (
         <Dialog
           title={'解绑 ' + remove.symbol + '？'}
           close={() => {
@@ -452,13 +474,21 @@ export function Accounts(props: PanelProps) {
           }}
         >
           <p className="muted">将删除该账号的本地登录信息和备注，保留运行记录和防重复回执。</p>
+          {(regularSlots.has(remove.id) || musicianPlans.has(remove.id)) && (
+            <Notice>该账号已被定时计划使用，请取消解绑并先调整计划。</Notice>
+          )}
           <div className="actions end">
             <button className="button" disabled={!!busy} onClick={() => setRemove(null)}>
               取消
             </button>
             <button
               className="button danger solid"
-              disabled={disabled}
+              disabled={
+                disabled ||
+                playing.includes(remove.id) ||
+                regularSlots.has(remove.id) ||
+                musicianPlans.has(remove.id)
+              }
               onClick={() =>
                 perform(remove.id, async () => {
                   await api.remove(remove.id, remove.revision);

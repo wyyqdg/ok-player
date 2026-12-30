@@ -141,6 +141,56 @@ test('不同位置分别编辑计划，同一时间串行调度，重启不重�
   assert.equal(data.store.recent()[0].accountId, 'account1');
 });
 
+test('同一个账号的普通签到、音乐人计划独立保存和调度，各自每日只启动一次', async (context) => {
+  const runs = [];
+  const accountId = 'account4';
+  const data = fixture(
+    context,
+    async ({ profile, selected }) => {
+      runs.push([profile, selected.map((entry) => entry.slot)]);
+      return success;
+    },
+    [accountId],
+  );
+  data.controller.configure({ ...daily, accountId, profile: 'basic', revision: 0 });
+  data.controller.configure({
+    ...daily,
+    accountId,
+    profile: 'musician',
+    time: '08:45',
+    revision: 0,
+  });
+  data.restart();
+  assert.equal(data.controller.plan(data.now(), accountId).time, '08:30');
+  assert.equal(data.controller.plan(data.now(), accountId, 'musician').time, '08:45');
+  data.set('2026-12-06T00:45:00Z');
+  for (let ticks = 0; ticks < 3; ticks++) {
+    data.controller.tick();
+    await data.controller.wait();
+  }
+  assert.deepEqual(runs, [
+    ['basic', [accountId]],
+    ['musician', [accountId]],
+  ]);
+  data.restart();
+  data.controller.tick();
+  await data.controller.wait();
+  assert.equal(runs.length, 2);
+  const saved = data.controller.configure({
+    ...daily,
+    accountId,
+    enabled: false,
+    profile: 'musician',
+    revision: 1,
+  });
+  assert.equal(saved.enabled, false);
+  assert.equal(data.controller.plan(data.now(), accountId).enabled, true);
+  assert.deepEqual(
+    data.store.recent(accountId).map((entry) => entry.profile),
+    ['musician', 'basic'],
+  );
+});
+
 test('限制频率停止整个批次，重启仍暂停当天的自动调度，次日恢复', async (context) => {
   const accountIds = ['account3', 'account1'];
   const data = fixture(

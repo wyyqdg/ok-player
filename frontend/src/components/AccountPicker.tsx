@@ -76,25 +76,31 @@ export function AccountPicker({
   onChange,
   disabled,
   single,
+  label = '执行账号',
+  name = 'manual-account',
 }: {
   data: Overview;
   ids: string[];
   onChange: (value: string[]) => void;
   disabled: boolean;
   single: boolean;
+  label?: string;
+  name?: string;
 }) {
   const accounts = data.accounts.filter((entry) => entry.bound);
   if (!accounts.length) return null;
   const all = accounts.every((entry) => ids.includes(entry.id));
   return (
     <fieldset disabled={disabled}>
-      <legend>执行账号 · 已选 {ids.length}</legend>
+      <legend>
+        {label} · 已选 {ids.length}
+      </legend>
       <div className="account-choices">
         {accounts.map((entry) => (
           <label key={entry.id} className={ids.includes(entry.id) ? 'chosen' : ''}>
             <input
               type={single ? 'radio' : 'checkbox'}
-              name="manual-account"
+              name={name}
               value={entry.id}
               checked={ids.includes(entry.id)}
               onChange={(event) =>

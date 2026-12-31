@@ -4,20 +4,21 @@
 
 建议 Node.js 24。根服务使用 Express 5 和 Node 内置 SQLite，前端使用 React 19、TypeScript、Vite。根目录和前端独立运行 `npm ci --ignore-scripts`；`backend-api` 是独立 Git 子模块，遵守其中的 `AGENTS.md`，只用 pnpm 12 和冻结锁文件。安装和启动顺序见根目录 `README.md`。
 
-Linux 的 `flock` 和 `/proc` 用于 CLI、完整模式及开发服务监督器。容器提供系统 FFmpeg；跳过 npm 安装脚本的宿主机应指定 `PROJECT_FFMPEG_PATH`。不要用真实账号或复用生产数据卷调试。请用私有临时目录和本地替身，开发面板与真实服务使用不同的端口、密钥及状态目录。
+Linux 的 `flock` 和 `/proc` 用于 CLI、完整模式及开发服务监督器。容器提供系统 FFmpeg，原生部署脚本将宿主机 FFmpeg 路径写入用户服务；手动调试且跳过 npm 安装脚本时应自行指定 `PROJECT_FFMPEG_PATH`。不要用真实账号或复用生产数据卷调试。请用私有临时目录和本地替身，开发面板与真实服务使用不同的端口、密钥及状态目录。
 
 ## 质量入口
 
-| 根目录命令                              | 验证边界                                                                                            |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `npm run check:syntax`                  | 自动发现根目录及 `lib`、`scripts`、`test` 下的 JS、Bash 并解析，不执行任务                          |
-| `node --test test/deploy.test.js`       | 临时目录模拟部署、重复启动、更新保护和健康检查；不接触真实容器或账号                                |
-| `npm run lint` / `npm run format:check` | 受控根代码 ESLint、Prettier，包含文档格式检查                                                       |
-| `npm run test:panel`                    | 账号、扫码、身份、授权、运行历史、调度恢复、总控范围及上游接口契约                                  |
-| `npm run check:web`                     | 前端 oxlint、DOM 交互测试、类型检查和 Vite 生产构建                                                 |
-| `npm run check:portable`                | 跨平台离线门禁：语法、全仓格式、根 lint、面板与接口测试、部署模拟、前端检查与构建；需要 Git 和 Bash |
-| `npm test`                              | 根目录离线测试串行运行；完整套件需 Linux、Bash、Git、flock、/proc、FFmpeg                           |
-| `npm run check`                         | 依次执行根语法、格式、lint、全套根测试。前端另跑 `npm run check:web`                                |
+| 根目录命令                               | 验证边界                                                                                            |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `npm run check:syntax`                   | 自动发现根目录及 `lib`、`scripts`、`test` 下的 JS、Bash 并解析，不执行任务                          |
+| `node --test test/deploy.test.js`        | 在临时目录模拟 Compose 部署、重复启动、更新保护及健康检查，不接触真实容器或账号                     |
+| `node --test test/deploy-native.test.js` | 模拟用户级 systemd、依赖安装和版本切换，验证真实回环端口占用检测、配置及数据保护；不安装系统服务    |
+| `npm run lint` / `npm run format:check`  | 受控根代码 ESLint、Prettier，包含文档格式检查                                                       |
+| `npm run test:panel`                     | 账号、扫码、身份、授权、运行历史、调度恢复、总控范围及上游接口契约                                  |
+| `npm run check:web`                      | 前端 oxlint、DOM 交互测试、类型检查和 Vite 生产构建                                                 |
+| `npm run check:portable`                 | 跨平台离线门禁：语法、全仓格式、根 lint、面板与接口测试、部署模拟、前端检查与构建；需要 Git 和 Bash |
+| `npm test`                               | 根目录离线测试串行运行；完整套件需 Linux、Bash、Git、flock、/proc、FFmpeg                           |
+| `npm run check`                          | 依次执行根语法、格式、lint、全套根测试。前端另跑 `npm run check:web`                                |
 
 根测试只使用注入账号、时钟、临时状态、本地 HTTP 或进程替身。`test/backend-api-routes.test.js` 装载实际模块、替换网络调用，核对目录、二维码与签到回执。`test/panel-http.test.js` 用临时回环端口检查鉴权和账号变更；`test/panel-scheduler.test.js` 检查计划和重启行为。`test/daily-profiles.test.js` 验证不同范围无需不相关账号。
 

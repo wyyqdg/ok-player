@@ -2,42 +2,56 @@
 
 一个常驻的 Node.js 服务提供管理面板、登录、每日调度和运行记录。浏览器只负责操作和查看，不用一直开着网页、另外开 API 端口或让 AI 每天发命令。默认**不绑定账号、不启用计划**。
 
-| 你要做的事                   | 入口                                              |
-| ---------------------------- | ------------------------------------------------- |
-| 首次部署、登录和启用定时     | 从下方“首次部署”开始                              |
-| 检查、更新、备份恢复和排障   | [部署运维手册](.monkeycode/docs/模块/部署运维.md) |
-| 代码结构、开发门禁和接口约定 | [完整文档索引](.monkeycode/docs/INDEX.md)         |
+| 你要做的事                   | 入口                                                                                                     |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------- |
+| 第一次安装                   | [Linux 原生部署](#linux-原生部署) · [Docker Compose 部署](#docker-compose-部署)                          |
+| 已经安装                     | [原地更新](#停止与更新) · [从 Docker 迁移到原生](.monkeycode/docs/模块/部署运维.md#从-docker-切换到原生) |
+| 打开面板、登录和启用定时     | [访问面板](#两种方式如何访问) · [每日自动运行](#登录并开启每天自动运行)                                  |
+| 检查、更新、备份恢复和排障   | [部署运维手册](.monkeycode/docs/模块/部署运维.md)                                                        |
+| 代码结构、开发门禁和接口约定 | [完整文档索引](.monkeycode/docs/INDEX.md)                                                                |
 
 ## 首次部署：二选一
 
 | 方式                      | 首次部署                | 更新                             | 只读检查                         |
 | ------------------------- | ----------------------- | -------------------------------- | -------------------------------- |
-| Docker Compose            | `bash deploy.sh`        | `bash deploy.sh --update`        | `bash deploy.sh --status`        |
 | Linux 原生（无需 Docker） | `bash deploy-native.sh` | `bash deploy-native.sh --update` | `bash deploy-native.sh --status` |
+| Docker Compose            | `bash deploy.sh`        | `bash deploy.sh --update`        | `bash deploy.sh --status`        |
 
-均在原仓库目录运行。**不要同时启动两套服务**。如果已用 Docker 并想保留原账号和计划，先按[部署运维手册](.monkeycode/docs/模块/部署运维.md)迁移数据，不要直接启动空的原生实例。
+在仓库根目录运行对应命令。**已有 Docker 部署，只想更新代码？** 继续用 `bash deploy.sh --update`，不用换部署方式。想去掉 Docker 才需要[迁移数据](.monkeycode/docs/模块/部署运维.md#从-docker-切换到原生)。两种方式使用不同的存储，不要同时运行。
 
-### 方式一：Linux 原生 · Node.js + systemd
+### Linux 原生部署
 
-适用于带 systemd 的 Linux 服务器，使用独立的普通用户直接 SSH 登录。安装 **Node.js 24 LTS（含 npm）**，另需 Git、curl、tar、FFmpeg、util-linux 和 systemd 用户会话。脚本按锁文件安装应用依赖，用 npm 临时调用指定版本 pnpm，无需全局安装 pnpm、Docker 或 PM2。
+**不需要 Docker、PM2 或全局 pnpm。** 使用带 systemd 的 Linux 服务器，直接 SSH 登录专用普通用户。先安装 [Node.js 24 LTS（含 npm）](https://nodejs.org/dist/latest-v24.x/)，再准备系统工具。下面以 Debian / Ubuntu 为例：
 
 ```bash
-# Debian / Ubuntu 示例；另请通过 Node.js 官方发行渠道安装 Node.js 24 LTS
 sudo apt-get update
 sudo apt-get install -y git curl ca-certificates tar ffmpeg util-linux dbus-user-session
+sudo loginctl enable-linger "$(id -un)"
+```
+
+确认 `node --version` 输出 `v24.x.x`，用户驻留为 `yes`，再继续。驻留让面板随系统启动，退出 SSH 后仍能执行定时任务。
+
+```bash
 node --version
 npm --version
-sudo loginctl enable-linger "$(id -un)"
+loginctl show-user "$(id -u)" -p Linger --value
+systemctl --user show -p Version --value
+```
+
+首次安装执行以下命令。若已经有包含 `deploy-native.sh` 的干净克隆，进入仓库直接执行最后两行，不要重复克隆。
+
+```bash
 git clone https://github.com/wyyqdg/ok-player.git
 cd ok-player
 bash deploy-native.sh
+bash deploy-native.sh --status
 ```
 
 **不要用 sudo 执行部署脚本。** 安装用户会话组件后如无法连接用户总线，请退出 SSH 后重新登录。仓库、Node 和 FFmpeg 路径使用英文、数字、点、下划线或短横线，不含空格。脚本在 `.native/` 独立构建当前 Git 提交，成功后启用当前用户的 `ok-player.service`，随系统启动，退出 SSH 不会停止。需要访问 GitHub 和 npm 仓库。
 
 在私密终端查看仓库根目录 `.env` 中的 `PANEL_SECRET` 登录。原生版仅接受 `PANEL_SECRET`、`PANEL_PORT`（默认 `8787`）、`PANEL_ORIGIN` 三项配置，固定监听 `127.0.0.1`，使用内置 API 和仓库根目录的 `data/`。修改配置后执行 `systemctl --user restart ok-player.service`。不要另开 `npm start` 或 cron。启停、日志、备份和更新见[运维手册](.monkeycode/docs/模块/部署运维.md)。
 
-### 方式二：Docker Compose
+### Docker Compose 部署
 
 在 Linux 服务器上准备 Git、Docker Engine、支持 `up --wait` 的 Docker Compose v2、OpenSSL 和 curl。镜像自带 Node.js、FFmpeg 和接口模块，不需要另起 API 服务。如果还有清理历史之前的旧仓库，请停掉旧任务、备份私有数据，**在新目录重新克隆，不要合并旧历史**。
 
@@ -53,13 +67,15 @@ bash deploy.sh
 
 ### 两种方式如何访问
 
-默认只对服务器回环地址开放 `8787`，本机访问 `http://127.0.0.1:8787`。远程访问可在自己的电脑上建立 SSH 隧道：
+默认只对服务器回环地址开放 `8787`。**在手机或另一台电脑上直接打开 `127.0.0.1` 不会连接服务器**。可使用配置好的 HTTPS 域名，或在自己的电脑上建立 SSH 隧道（将 `user@server` 换成服务器登录信息）：
 
 ```bash
 ssh -N -L 8787:127.0.0.1:8787 user@server
 ```
 
-再打开本机同一地址。使用反向代理时，终止 TLS、保留原始 Host 和 Origin，转发整个站点，不缓存 `/control`。在 `.env` 设置 `PANEL_ORIGIN=https://panel.example.com`（换成实际访问来源，含非默认端口，不带路径和末尾斜杠），原生版执行 `systemctl --user restart ok-player.service`，Docker 版执行 `docker compose up -d`。设置 HTTPS 来源后，管理会话使用 Secure Cookie，应通过该来源访问。建议仅向内网或 VPN 开放。
+保持隧道运行，在这台电脑的浏览器访问 `http://127.0.0.1:8787`。若服务端改了端口，只把命令中最后一个 `8787` 换成服务端的实际端口。
+
+使用反向代理时，终止 TLS、保留原始 Host 和 Origin，转发整个站点，不缓存 `/control`。在 `.env` 设置 `PANEL_ORIGIN=https://panel.example.com`（换成实际访问来源，含非默认端口，不带路径和末尾斜杠），原生版执行 `systemctl --user restart ok-player.service`，Docker 版执行 `docker compose up -d`。设置 HTTPS 来源后，管理会话使用 Secure Cookie，应通过该来源访问。建议仅向内网或 VPN 开放。
 
 ## 登录并开启每天自动运行
 
@@ -142,7 +158,7 @@ ssh -N -L 8787:127.0.0.1:8787 user@server
 
 ## 数据、迁移与备份
 
-- Compose 使用逻辑命名卷 `ok-player-data` 挂载到 `/data`，Docker 实际卷名通常带 Compose 项目前缀；不要通过另换部署目录或项目名意外创建空卷。直接运行默认使用项目下 `data/`。同一数据目录只运行一个实例。`panel.sqlite` 保存计划和运行历史，`accounts.json` 保存网易云登录信息，`daily-state.json`、`last-signin-date` 和播放账本记录业务状态。
+- Compose 使用逻辑命名卷 `ok-player-data` 挂载到 `/data`，Docker 实际卷名通常带 Compose 项目前缀；不要通过另换部署目录或项目名意外创建空卷。原生部署固定使用仓库根目录下的 `data/`。同一数据目录只运行一个实例。`panel.sqlite` 保存计划和运行历史，`accounts.json` 保存网易云登录信息，`daily-state.json`、`last-signin-date` 和播放账本记录业务状态。
 - **从三账号版升级**：先停任务并备份整个数据卷，再在原目录执行 `bash deploy.sh --update`。旧计划和历史自动归入 A3；旧完整总控继续由 A1 当房主、A2 当成员。其他位置默认不开启计划。新任务按网易云身份在 `profiles/` 下隔离签到账本、奖励回执与播放预算，原根目录快照只供身份匹配的账号继续使用。升级后请核对各账号及“已启用计划”。降级时需恢复升级前的完整备份。
 - 登录信息在服务端以明文保存，限制数据目录权限并加密备份。网页不返回网易云 Cookie。不要分享 `.env`、数据卷、旧账号文件、二维码或未脱敏日志；曾公开过的登录信息请先在平台撤销旧会话，再重新扫码。删除本地绑定不等于让远端会话失效。
 - 优先重新扫码。只有手上有**可信且仍有效**的旧文件时，才使用“从服务器导入旧账号”。直接运行默认查找根目录 `accounts.js`，或通过 `PROJECT_ACCOUNTS_FILE` 指定服务器文件；Compose 需另加只读挂载并显式传入该变量。JSON 文件顶层为 `accounts` 数组所在对象，条目含 `id`（如 `account1`、`account2` 或 `account4`，不要求三个齐全）、`userId`、`cookie`。旧 JS 文件会执行，只能使用自己可信的文件。仅填充空位置，全部待导入身份核对通过才保存。
@@ -165,9 +181,11 @@ bash deploy.sh --update
 
 `--update` 要求工作区干净、原 `.env` 存在，只允许快进更新当前跟踪分支，再运行新版脚本。若当前版本还没有 `deploy.sh`，先在新版历史的干净克隆里运行 `git pull --ff-only`，然后执行 `bash deploy.sh`。不带参数只重新部署当前版本，不拉取主仓库新代码。保留原目录、卷和 `.env`；更新失败时不要强制重置或删除数据卷。
 
-## 不使用容器
+## 开发调试：手动运行源码
 
-推荐 Node.js 24、npm、pnpm 12。根项目和前端使用 npm，`backend-api` 只用 pnpm。不需要运行部署脚本。在已克隆的仓库根目录执行（已有 `.env` 时跳过生成密钥一行）：
+这是前台调试方式，不会注册 systemd 服务，也不提供开机自启。**服务器不想装 Docker，请用[原生部署](#linux-原生部署)，无需执行本节。** 调试请使用单独的克隆和空数据目录，不要与生产服务共用账号或端口。
+
+推荐 Node.js 24、npm、pnpm 12。根项目和前端使用 npm，`backend-api` 只用 pnpm。在已克隆的仓库根目录执行（已有 `.env` 时跳过生成密钥一行）：
 
 ```bash
 git submodule sync -- backend-api
@@ -180,7 +198,9 @@ npm run build
 npm start
 ```
 
-Linux 需要 `util-linux` 的 `flock`；完整模式还需要 `/proc` 与可执行的 FFmpeg。以上命令跳过 `ffmpeg-static` 的下载脚本，非容器完整模式需在 `.env` 指定已安装的 `PROJECT_FFMPEG_PATH`。其他平台面板只开放前两种范围。长期运行请使用服务管理器托管 `npm start`，不要同时再加 cron。
+Linux 需要 `util-linux` 的 `flock`；后台播放还需要 `/proc` 与可执行的 FFmpeg。以上命令跳过 `ffmpeg-static` 的下载脚本，手动运行时需用 `PROJECT_FFMPEG_PATH` 指向已安装的 FFmpeg。非 Linux 平台可使用签到、音乐人任务和领奖，不支持后台播放。
+
+以下是**手动运行**的配置说明。不要整表复制到生产 `.env`；原生部署只接受 `PANEL_SECRET`、`PANEL_PORT` 和 `PANEL_ORIGIN`，FFmpeg 路径由脚本写入服务文件。
 
 | 配置                                 | 含义                                                                                                                    |
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |

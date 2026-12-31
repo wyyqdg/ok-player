@@ -267,12 +267,16 @@ export function AccountLogin({
   renew,
   children,
   close,
+  targets,
+  onTarget,
   ...props
 }: Omit<LoginProps, 'setBusy' | 'busy'> & {
   title: string;
   renew: boolean;
   children: ReactNode;
   close: () => void;
+  targets?: { id: string; label: string }[];
+  onTarget?: (id: string) => void;
 }) {
   const [method, setMethod] = useState<Method | null>(null);
   const [busy, setBusy] = useState(false);
@@ -295,6 +299,24 @@ export function AccountLogin({
       }}
     >
       {renew && <Notice>请使用原账号重新登录。如需换号，请先解绑。</Notice>}
+      {!method && targets && targets.length > 1 && (
+        <label className="field">
+          新账号编号（可选）
+          <select
+            aria-label="新账号编号"
+            value={props.id}
+            disabled={busy}
+            onChange={(event) => onTarget?.(event.target.value)}
+          >
+            {targets.map((target) => (
+              <option key={target.id} value={target.id}>
+                {target.label}
+              </option>
+            ))}
+          </select>
+          <small className="hint">默认自动分配；编号只用于区分账号，不代表角色或数量上限。</small>
+        </label>
+      )}
       {method ? (
         <button className="link-button" disabled={busy} onClick={() => setMethod(null)}>
           <ArrowLeft size={16} />

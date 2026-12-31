@@ -16,6 +16,7 @@ import { fullTime, localTime } from '../display';
 import {
   accountLabel,
   profiles,
+  sortAccounts,
   stateLabels,
   symbolFor,
   type Overview,
@@ -90,7 +91,8 @@ function PlanLine({ plan }: { plan: Overview['schedules'][number] }) {
 }
 
 export function Home({ data }: PanelProps) {
-  const bound = data.accounts.filter((account) => account.bound);
+  const bound = sortAccounts(data.accounts.filter((account) => account.bound));
+  const shownAccounts = bound.slice(0, 6);
   const activeWorkers = data.workers.filter((worker) => worker.running);
   const enabledPlans = [
     ...data.schedules.filter((plan) => plan.enabled),
@@ -124,13 +126,22 @@ export function Home({ data }: PanelProps) {
                   profileLabel(latest.profile) +
                   ' · ' +
                   fullTime(latest.startedAt)
-                : '账号绑定完成后，可在签到管理或音乐人管理发起只读核验。'}
+                : bound.length
+                  ? '可在签到管理或音乐人管理发起只读核验。'
+                  : '添加一个账号即可开始。签到、音乐人任务和播放可以分别选择账号。'}
           </p>
           <div className="actions">
-            <a className="button primary" href="#signin">
-              <ClipboardCheck size={16} />
-              打开签到管理
-            </a>
+            {bound.length ? (
+              <a className="button primary" href="#signin">
+                <ClipboardCheck size={16} />
+                打开签到管理
+              </a>
+            ) : (
+              <a className="button primary" href="#accounts">
+                <UsersRound size={16} />
+                添加账号
+              </a>
+            )}
             <a className="button" href="#schedule">
               <CalendarClock size={16} />
               查看定时任务
@@ -148,8 +159,8 @@ export function Home({ data }: PanelProps) {
         <Metric
           icon={UsersRound}
           label="已绑定账号"
-          value={bound.length + ' / ' + data.accounts.length}
-          detail={bound.length ? '可用于签到、任务与听众清单' : '请先扫码或导入本人 CK'}
+          value={bound.length + ' 个'}
+          detail={bound.length ? '可随时添加更多账号' : '先添加一个账号，之后随时继续添加'}
         />
         <Metric
           icon={Activity}
@@ -223,26 +234,38 @@ export function Home({ data }: PanelProps) {
               管理
             </a>
           </div>
-          {data.accounts.map((entry) => (
+          {!bound.length && (
+            <div className="empty compact">
+              <UsersRound size={26} />
+              <p>还没有绑定账号</p>
+              <small>一个账号就能使用，也可以继续添加更多账号。</small>
+            </div>
+          )}
+          {shownAccounts.map((entry) => (
             <a className="slot-row" href="#accounts" key={entry.id}>
               <span className={'avatar ' + entry.id}>{symbolFor(entry.id)}</span>
               <span>
                 <b>{accountLabel(entry)}</b>
                 <small>
-                  {entry.artistName
-                    ? '音乐人 · ' + entry.artistName
-                    : entry.needsCheck
-                      ? '需要重新核验'
-                      : entry.bound
-                        ? '身份已核验'
-                        : '尚未绑定'}
+                  {entry.needsCheck
+                    ? '需要重新核验'
+                    : entry.artistName
+                      ? (entry.artistStatus === 'cached' ? '上次关联 · ' : '关联歌手 · ') +
+                        entry.artistName
+                      : '身份已核验'}
                 </small>
               </span>
-              <span className={entry.needsCheck ? 'warning' : entry.bound ? 'healthy' : 'muted'}>
-                {entry.needsCheck ? '需核验' : entry.bound ? '可用' : '未绑定'}
+              <span className={entry.needsCheck ? 'warning' : 'healthy'}>
+                {entry.needsCheck ? '需核验' : '可用'}
               </span>
             </a>
           ))}
+          {bound.length > shownAccounts.length && (
+            <p className="hint">
+              还有 {bound.length - shownAccounts.length} 个账号，
+              <a href="#accounts">到账号管理查看全部</a>。
+            </p>
+          )}
         </section>
 
         <section className="card pad stack">

@@ -3,17 +3,34 @@ export type Artist = { id: number; name: string };
 export type Song = Artist & { artists: string[]; album: string };
 export type TaskSection = {
   title: string;
+  route?: string;
+  shape?: string;
   issue?: string;
+  note?: string;
   rows: {
     name: string;
-    state: 'sent' | 'ready' | 'pending' | 'manual' | 'done';
+    state: 'sent' | 'ready' | 'pending' | 'manual' | 'done' | 'client' | 'covered';
     detail: string;
+    hint?: string;
+    progress?: string;
+    requirement?: string;
+    reward?: string;
   }[];
 };
 
 export type State =
   'completed' | 'failed' | 'pending' | 'running' | 'interrupted' | 'cancelled' | 'skipped';
-export type Profile = 'signin' | 'basic' | 'musician' | 'rewards' | 'full' | 'together' | 'solo';
+export type Profile =
+  | 'signin'
+  | 'basic'
+  | 'musician'
+  | 'cloudbean'
+  | 'yunbei'
+  | 'growth'
+  | 'rewards'
+  | 'full'
+  | 'together'
+  | 'solo';
 export type RunSource = 'manual' | 'scheduled';
 export interface Schedule {
   accountId: string;
@@ -33,6 +50,11 @@ export interface Account {
   nickname?: string;
   artistId?: number | null;
   artistName?: string;
+  artistStatus?: 'linked' | 'unlinked' | 'unavailable' | 'cached';
+  artistSource?: '/user/account' | '/user/detail' | '/user/detail/new' | '/artist/detail';
+  artistIssue?:
+    'identity' | 'format' | 'denied' | 'verification' | 'timeout' | 'unavailable' | 'missing';
+  artistCounts?: { musicSize?: number; albumSize?: number; mvSize?: number };
   suffix?: string;
   verifiedAt?: string | null;
   needsCheck?: boolean;
@@ -40,7 +62,7 @@ export interface Account {
 export interface Stage {
   status: State;
   message: string;
-  items: { label: string; status: State; reason?: string; code?: number }[];
+  items: { label: string; status: State; reason?: string; code?: number; clientTask?: boolean }[];
   counters: Record<string, number>;
 }
 export interface Run {
@@ -75,6 +97,7 @@ export interface Overview {
   executed: number | null;
   history: Omit<Run, 'stages'>[];
   apiVersion: string;
+  apiMode: 'builtin' | 'external' | 'custom';
   routeCount: number;
   upstreamCount: number;
 }
@@ -95,6 +118,18 @@ export interface PanelProps {
 export const profiles: Record<Profile, { label: string; hint: string }> = {
   signin: { label: '仅签到', hint: '为所选账号执行每日签到、VIP、云贝、成长值和音乐人签到。' },
   basic: { label: '普通签到', hint: '只做每日签到、VIP、云贝和成长值，不调用音乐人或播放接口。' },
+  growth: {
+    label: '只领成长值',
+    hint: '只请求领取已完成会员任务的成长值。与签到共用当天回执，不签到、不播放。',
+  },
+  cloudbean: {
+    label: '只领云豆',
+    hint: '重新读取音乐人周期和阶段任务，仅领取已达标的云豆奖励。不签到、不播放。',
+  },
+  yunbei: {
+    label: '只领云贝',
+    hint: '只核验和领取已达标的云贝任务奖励。不签到、不播放、不提交广告任务。',
+  },
   musician: {
     label: '音乐人任务',
     hint: '只做音乐人签到、周期与阶段奖励核验和领取。不执行普通账号签到或播放。',
@@ -116,6 +151,7 @@ export const profiles: Record<Profile, { label: string; hint: string }> = {
 export const stageLabels: Record<string, string> = {
   preflight: '账号核验',
   signin: '每日签到',
+  'vip-growth': '会员成长值',
   'musician-rewards': '音乐人奖励',
   advertisements: '云贝广告任务',
   'yunbei-rewards': '云贝奖励',
@@ -143,21 +179,31 @@ export function accountLabel(entry: Account) {
     entry.remark || entry.nickname || (entry.bound ? '已绑定' : '未绑定'),
   ].join(' · ');
 }
+function accountNumber(id: string) {
+  return Number(id.replace(/^account/, '')) || 0;
+}
+export function sortAccounts(entries: Account[]) {
+  return [...entries].sort((left, right) => accountNumber(left.id) - accountNumber(right.id));
+}
 export function defaultAccount(data: Overview) {
-  return data.accounts.find((entry) => entry.bound)?.id ?? 'account3';
+  return data.accounts.find((entry) => entry.bound)?.id ?? '';
 }
 export function defaultPair(data: Overview, profile: Profile, accountId: string) {
   if (!paired(profile)) return [];
-  const options = data.accounts
-    .filter((entry) => entry.id !== accountId)
-    .sort((left, right) => Number(right.bound) - Number(left.bound));
+  const options = data.accounts.filter((entry) => entry.bound && entry.id !== accountId);
   if (profile === 'together') return [accountId, options[0]?.id ?? ''];
   return [options[0]?.id ?? '', options[1]?.id ?? ''];
 }
 export function requirements(data: Overview, profile: Profile, ids: string[], pair: string[]) {
+  const bound = data.accounts.filter((entry) => entry.bound);
+  if (!bound.length) return '请先添加一个账号。';
   if (playback(profile) && !data.supportsPlayback)
     return '后台播放任务需要 Linux 服务器。当前可用签到、音乐人任务、领奖和网页点播。';
-  if (!ids.length) return '请至少选择一个执行账号。';
+  if (!ids.length || ids.includes('')) return '请至少选择一个执行账号。';
+  if (profile === 'together' && bound.length < 2)
+    return '一起听需要两个不同账号，也可选择独立播放。';
+  if (profile === 'full' && bound.length < 3)
+    return '完整总控包含独立播放和一起听，需要三个不同账号。可单独选择签到或播放。';
   if (profile === 'solo' && (ids.length !== 1 || pair.length)) return '独立播放只需选择一个账号。';
   if (
     paired(profile) &&
@@ -169,7 +215,7 @@ export function requirements(data: Overview, profile: Profile, ids: string[], pa
   )
     return '请为每个角色选择不同账号。';
   const missing = [...new Set([...ids, ...pair])].filter(
-    (id) => !data.accounts.some((entry) => entry.id === id && entry.bound),
+    (id) => !bound.some((entry) => entry.id === id),
   );
   return missing.length ? '请先绑定 ' + missing.map(symbolFor).join('、') + '。' : '';
 }

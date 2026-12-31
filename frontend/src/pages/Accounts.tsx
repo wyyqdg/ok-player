@@ -10,11 +10,12 @@ import {
   RefreshCw,
   ShieldCheck,
   Unlink2,
+  UsersRound,
 } from 'lucide-react';
 import { api, failure } from '../api';
-import { symbolFor, profiles, type Account, type PanelProps } from '../types';
+import { symbolFor, profiles, sortAccounts, type Account, type PanelProps } from '../types';
 import { Dialog, Notice } from '../components/Frame';
-import { localTime } from '../display';
+import { artistFeedback, localTime } from '../display';
 import { AccountLogin } from '../components/AccountLogin';
 import { AccountTasks } from '../components/AccountTasks';
 
@@ -157,9 +158,12 @@ export function Accounts(props: PanelProps) {
   const [editing, setEditing] = useState<(Slot & { revision: string }) | null>(null);
   const [inspecting, setInspecting] = useState<(Slot & { revision: string }) | null>(null);
   const [remark, setRemark] = useState('');
-  const next = describe(
-    data.accounts.find((entry) => !entry.bound) ?? { id: data.nextAccountId, bound: false },
-  );
+  const [search, setSearch] = useState('');
+  const targets = [
+    ...sortAccounts(data.accounts.filter((entry) => !entry.bound)).map(describe),
+    describe({ id: data.nextAccountId, bound: false }),
+  ];
+  const next = targets[0];
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
   const [issue, setIssue] = useState('');
@@ -173,8 +177,18 @@ export function Accounts(props: PanelProps) {
   const musicianPlans = new Map(
     data.musicianSchedules?.filter((plan) => plan.enabled).map((plan) => [plan.accountId, plan]),
   );
-  const bound = useCallback(() => {
+  const boundAccounts = sortAccounts(data.accounts.filter((entry) => entry.bound));
+  const query = search.trim().toLowerCase();
+  const matchingAccounts = query
+    ? boundAccounts.filter((entry) =>
+        [symbolFor(entry.id), entry.nickname, entry.remark].some((value) =>
+          value?.toLowerCase().includes(query),
+        ),
+      )
+    : boundAccounts;
+  const handleBound = useCallback(() => {
     setLogin(null);
+    setSearch('');
     setBusy('binding');
     setMessage('绑定成功，正在同步账号列表…');
     setIssue('');
@@ -201,10 +215,7 @@ export function Accounts(props: PanelProps) {
   return (
     <div className="stack">
       <div className="row between intro">
-        <p className="muted">
-          已绑定 {data.accounts.filter((entry) => entry.bound).length} 个账号 ·
-          任意账号均可签到、领奖或设置定时计划。
-        </p>
+        <p className="muted">已绑定 {boundAccounts.length} 个账号 · 可随时继续添加</p>
         <button
           className="button primary"
           disabled={disabled}
@@ -251,8 +262,27 @@ export function Accounts(props: PanelProps) {
       )}
       {issue && <Notice kind="error">{issue}</Notice>}
       {message && <Notice kind="success">{message}</Notice>}
+      {!boundAccounts.length && (
+        <section className="card pad empty compact">
+          <UsersRound size={28} />
+          <h2>还没有绑定账号</h2>
+          <p>点击“添加账号”，选择扫码、手机号或本人 CK 登录。一个账号就能使用。</p>
+        </section>
+      )}
+      {(boundAccounts.length > 4 || search) && (
+        <label className="field">
+          查找账号
+          <input
+            type="search"
+            value={search}
+            placeholder="输入编号、昵称或备注"
+            onChange={(event) => setSearch(event.target.value)}
+          />
+          {query && <small>找到 {matchingAccounts.length} 个账号</small>}
+        </label>
+      )}
       <div className="accounts-grid">
-        {data.accounts.map((entry) => {
+        {matchingAccounts.map((entry) => {
           const slot = describe(entry);
           const unavailable = disabled || playing.includes(slot.id);
           const plan = regularPlans.find((item) => item.accountId === slot.id);
@@ -263,19 +293,12 @@ export function Accounts(props: PanelProps) {
             <section className="account-card card pad stack" key={slot.id}>
               <div className="row between">
                 <span className={'avatar ' + slot.id}>{slot.symbol}</span>
-                <span
-                  className={
-                    'tag ' +
-                    (entry?.needsCheck ? 'failed' : entry?.bound ? 'completed' : 'cancelled')
-                  }
-                >
+                <span className={'tag ' + (entry.needsCheck ? 'failed' : 'completed')}>
                   {playing.includes(slot.id)
                     ? '播放中'
-                    : entry?.needsCheck
+                    : entry.needsCheck
                       ? '核验未通过'
-                      : entry?.bound
-                        ? '已绑定'
-                        : '未绑定'}
+                      : '已绑定'}
                 </span>
               </div>
               <div>
@@ -285,49 +308,42 @@ export function Accounts(props: PanelProps) {
                   {regular && !plan && '参与一起听定时计划'}
                   {regular && musician && <br />}
                   {musician && '每天 ' + musician.time + ' · 音乐人任务'}
-                  {!inUse && (entry.bound ? '尚未启用定时计划' : '绑定后可在总控中选择此账号')}
+                  {!inUse && '尚未启用定时计划'}
                 </p>
               </div>
               <div className="identity">
-                {entry?.bound ? (
-                  <>
-                    {entry.remark && <b>{entry.nickname || '网易云账号'}</b>}
-                    {entry.artistId && (
-                      <p>
-                        歌手主页：
-                        <a
-                          href={'https://music.163.com/#/artist?id=' + entry.artistId}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          {entry.artistName || '在网易云查看'}
-                        </a>
-                      </p>
-                    )}
-                    <p>UID 尾号 {entry.suffix}</p>
-                    <p>上次核验：{localTime(entry.verifiedAt, '暂无记录')}</p>
-                    <button
-                      className="link-button"
-                      disabled={unavailable}
-                      onClick={() => {
-                        setIssue('');
-                        setEditing({ ...slot, revision: data.accountsRevision });
-                        setRemark(entry.remark ?? '');
-                      }}
+                {entry.remark && <b>{entry.nickname || '网易云账号'}</b>}
+                {entry.artistId && (
+                  <p>
+                    {entry.artistStatus === 'cached' ? '上次关联：' : '歌手主页：'}
+                    <a
+                      href={'https://music.163.com/#/artist?id=' + entry.artistId}
+                      target="_blank"
+                      rel="noreferrer"
                     >
-                      <Pencil size={14} />
-                      编辑备注
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <QrCode size={25} />
-                    <p>尚未绑定 {slot.symbol}</p>
-                  </>
+                      {entry.artistName || '在网易云查看'}
+                    </a>
+                  </p>
                 )}
+                {artistFeedback(entry) && <p>{artistFeedback(entry)}</p>}
+                {!entry.artistId && <a href="#musicians">前往音乐人管理核对歌手</a>}
+                <p>UID 尾号 {entry.suffix}</p>
+                <p>上次核验：{localTime(entry.verifiedAt, '暂无记录')}</p>
+                <button
+                  className="link-button"
+                  disabled={unavailable}
+                  onClick={() => {
+                    setIssue('');
+                    setEditing({ ...slot, revision: data.accountsRevision });
+                    setRemark(entry.remark ?? '');
+                  }}
+                >
+                  <Pencil size={14} />
+                  编辑备注
+                </button>
               </div>
               <button
-                className={'button ' + (entry?.bound ? '' : 'primary')}
+                className="button"
                 disabled={unavailable}
                 onClick={() => {
                   setIssue('');
@@ -336,47 +352,43 @@ export function Accounts(props: PanelProps) {
                 }}
               >
                 <ShieldCheck size={17} />
-                {entry?.bound ? '重新登录 ' + slot.symbol : '绑定 ' + slot.symbol}
+                重新登录 {slot.symbol}
               </button>
-              {entry?.bound && (
+              <button
+                className="button"
+                disabled={disabled}
+                onClick={() => setInspecting({ ...slot, revision: data.accountsRevision })}
+              >
+                <ListChecks size={17} />
+                查看任务清单
+              </button>
+              <div className="actions between">
                 <button
-                  className="button"
-                  disabled={disabled}
-                  onClick={() => setInspecting({ ...slot, revision: data.accountsRevision })}
+                  className="button small"
+                  disabled={unavailable}
+                  onClick={() =>
+                    perform(slot.id, async () => {
+                      const result = await api.verify(slot.id, data.accountsRevision);
+                      return slot.symbol + ' 身份核验通过。' + artistFeedback(result);
+                    })
+                  }
                 >
-                  <ListChecks size={17} />
-                  查看任务清单
+                  {busy === slot.id ? (
+                    <LoaderCircle className="spin" size={15} />
+                  ) : (
+                    <ShieldCheck size={15} />
+                  )}
+                  核验身份
                 </button>
-              )}
-              {entry?.bound && (
-                <div className="actions between">
-                  <button
-                    className="button small"
-                    disabled={unavailable}
-                    onClick={() =>
-                      perform(slot.id, async () => {
-                        await api.verify(slot.id);
-                        return slot.symbol + ' 身份核验通过。';
-                      })
-                    }
-                  >
-                    {busy === slot.id ? (
-                      <LoaderCircle className="spin" size={15} />
-                    ) : (
-                      <ShieldCheck size={15} />
-                    )}
-                    核验身份
-                  </button>
-                  <button
-                    className="button small danger"
-                    disabled={unavailable || inUse}
-                    onClick={() => setRemove({ ...slot, revision: data.accountsRevision })}
-                  >
-                    <Unlink2 size={15} />
-                    解绑
-                  </button>
-                </div>
-              )}
+                <button
+                  className="button small danger"
+                  disabled={unavailable || inUse}
+                  onClick={() => setRemove({ ...slot, revision: data.accountsRevision })}
+                >
+                  <Unlink2 size={15} />
+                  解绑
+                </button>
+              </div>
               {inUse && (
                 <p className="hint fine">
                   解绑前请先关闭或调整
@@ -405,7 +417,7 @@ export function Accounts(props: PanelProps) {
         </p>
       </section>
       {inspecting && inspecting.revision === data.accountsRevision && (
-        <AccountTasks id={inspecting.id} close={() => setInspecting(null)} />
+        <AccountTasks {...props} id={inspecting.id} close={() => setInspecting(null)} />
       )}
       {editing && (
         <Dialog
@@ -454,16 +466,25 @@ export function Accounts(props: PanelProps) {
           </form>
         </Dialog>
       )}
-      {login && (
+      {login && login.revision === data.accountsRevision && (
         <AccountLogin
           id={login.id}
           revision={login.revision}
           title={(login.bound ? '重新登录 ' : '绑定 ') + login.symbol + ' · ' + login.title}
           renew={login.bound}
-          onBound={bound}
+          onBound={handleBound}
           close={() => setLogin(null)}
+          targets={
+            !login.bound
+              ? targets.map((target) => ({ id: target.id, label: target.symbol + ' · 新账号' }))
+              : undefined
+          }
+          onTarget={(id) => {
+            const target = targets.find((item) => item.id === id);
+            if (target) setLogin({ ...target, revision: data.accountsRevision });
+          }}
         >
-          <QrLogin slot={login} onBound={bound} />
+          <QrLogin slot={login} onBound={handleBound} />
         </AccountLogin>
       )}
       {remove && remove.revision === data.accountsRevision && (

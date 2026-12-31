@@ -68,7 +68,10 @@ export function Routes({ data }: { data: Overview }) {
             上游 {data.upstreamCount} · 本地兼容 {data.routeCount - data.upstreamCount}
           </span>
         </div>
-        <p className="hint">来自 MFC-Creations 的接口清单，仅供查阅。面板不开放原始接口调用。</p>
+        <p className="hint">
+          此处列出内置模块，不是连通性测试结果。可在<a href="#settings">系统设置</a>
+          查看当前调用方式。面板不开放原始接口调用。
+        </p>
         <div className="filters route-filters">
           <label className="input-wrap">
             <Search size={18} />

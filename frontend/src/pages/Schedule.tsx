@@ -9,6 +9,7 @@ import {
   defaultAccount,
   defaultPair,
   accountLabel,
+  sortAccounts,
   symbolFor,
   type PanelProps,
   type Profile,
@@ -22,13 +23,29 @@ type Draft = Pick<Schedule, 'time' | 'profile' | 'enabled' | 'revision' | 'pair'
   accountsRevision: string;
 };
 export function ScheduleForm({ data, refresh }: PanelProps) {
-  const [accountId, setAccountId] = useState(() => defaultAccount(data));
+  const enabledIds = new Set(
+    data.schedules.filter((plan) => plan.enabled).map((plan) => plan.accountId),
+  );
+  const accounts = sortAccounts(
+    data.accounts.filter((entry) => entry.bound || enabledIds.has(entry.id)),
+  );
+  const initialAccount = defaultAccount(data) || accounts[0]?.id || '';
+  const [accountId, setAccountId] = useState(initialAccount);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const schedule = data.schedules.find((plan) => plan.accountId === accountId);
-  if (!schedule)
+  if (!accounts.length)
+    return (
+      <section className="card pad stack">
+        <Notice>请先添加至少一个账号，再设置签到或播放计划。</Notice>
+        <a className="button primary" href="#accounts">
+          添加账号
+        </a>
+      </section>
+    );
+  if (!schedule || !accounts.some((entry) => entry.id === accountId))
     return (
       <section className="card pad stack">
         <Notice>所选账号已移除，请重新选择。</Notice>
@@ -36,7 +53,7 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
           className="button"
           onClick={() => {
             reset();
-            setAccountId(defaultAccount(data));
+            setAccountId(initialAccount);
           }}
         >
           返回定时设置
@@ -53,7 +70,8 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
     profile !== schedule.profile ||
     time !== schedule.time ||
     pair.join() !== schedule.pair.join();
-  const missing = enabled ? requirements(data, profile, [accountId], pair) : '';
+  const missing =
+    enabled || pair.includes('') ? requirements(data, profile, [accountId], pair) : '';
   function update(partial: Partial<Draft>) {
     setError('');
     setNotice('');
@@ -125,15 +143,8 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
             setAccountId(event.target.value);
           }}
         >
-          {data.accounts.map((entry) => (
-            <option
-              value={entry.id}
-              key={entry.id}
-              disabled={
-                !entry.bound &&
-                !data.schedules.some((item) => item.accountId === entry.id && item.enabled)
-              }
-            >
+          {accounts.map((entry) => (
+            <option value={entry.id} key={entry.id}>
               {accountLabel(entry)}
             </option>
           ))}
@@ -249,7 +260,7 @@ export function SchedulePage(props: PanelProps) {
       <ScheduleForm {...props} />
       <div className="stack">
         <p className="hint">
-          这里编辑签到和旧版后台播放计划。音乐人签到与奖励有独立计划，请前往
+          每个账号可设置一份常规计划，选择签到、单类领奖或旧版后台播放。音乐人签到与奖励有独立计划，请前往
           <a href="#musicians">音乐人管理 → 音乐人列表</a>。
         </p>
         <section className="card pad stack">

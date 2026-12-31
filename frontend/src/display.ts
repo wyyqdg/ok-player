@@ -1,4 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
+import type { Account } from './types';
 import {
   AudioLines,
   CalendarClock,
@@ -10,6 +11,25 @@ import {
   Settings,
   UsersRound,
 } from 'lucide-react';
+
+const artistIssues: Record<NonNullable<Account['artistIssue']>, string> = {
+  identity: '返回的资料与当前账号不符，已忽略。',
+  format: '资料缺少可核对的身份字段，未采用。',
+  denied: '平台拒绝了资料请求，请检查登录状态和访问权限。',
+  verification: '网易云要求安全验证，请先在官方 App 中确认。',
+  timeout: '资料查询超时，请稍后重试。',
+  unavailable: '暂时无法读取资料，请稍后重试。',
+  missing: '本次用户详情未返回关联歌手。',
+};
+
+export function artistFeedback(entry: Pick<Account, 'artistStatus' | 'artistIssue'>) {
+  const issue = entry.artistIssue && artistIssues[entry.artistIssue];
+  if (entry.artistStatus === 'cached') return '仅显示上次关联。' + (issue || '');
+  if (entry.artistStatus === 'unlinked') return '用户详情未返回关联歌手，不能据此判断音乐人权限。';
+  if (entry.artistStatus === 'unavailable') return issue || '音乐人资料暂不可用。';
+  if (entry.artistStatus === 'linked' && issue) return '歌手主页未更新。' + issue;
+  return '';
+}
 
 export interface NavigationLink {
   key: string;

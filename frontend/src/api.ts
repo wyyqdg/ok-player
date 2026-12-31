@@ -1,4 +1,13 @@
-import type { ApiFailure, Artist, Overview, Profile, Route, Schedule, Song } from './types';
+import type {
+  Account,
+  ApiFailure,
+  Artist,
+  Overview,
+  Profile,
+  Route,
+  Schedule,
+  Song,
+} from './types';
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -133,7 +142,14 @@ export const api = {
     }),
   cancelLogin: (id: string, ticket: string) =>
     call('/accounts/' + id + '/cancel', { method: 'POST', body: { ticket } }),
-  verify: (id: string) => call('/accounts/' + id + '/verify', { method: 'POST' }),
+  verify: (id: string, accountsRevision: string, artist?: string) =>
+    call<Pick<Account, 'artistStatus' | 'artistIssue'> & { verified: true }>(
+      '/accounts/' + id + '/verify',
+      {
+        method: 'POST',
+        body: { accountsRevision, artist },
+      },
+    ),
   rename: (id: string, remark: string, accountsRevision: string) =>
     call('/accounts/' + id, { method: 'PUT', body: { remark, accountsRevision } }),
   remove: (id: string, accountsRevision: string) =>

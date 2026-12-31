@@ -67,6 +67,37 @@ test('明确的 HTTP 或业务 429 使用脱敏的限流错误，不读取错误
     assert.equal(runtime.isRateLimited(response), false);
 });
 
+test('外接 API 仅还原每日签到的明确重复回执，拒绝其他 400、冲突标志及错误正文', async () => {
+  const duplicate = { code: -2, msg: '重复签到' };
+  const api = (body, status = 400) =>
+    runtime.createApi({
+      fetchImpl: async () => Response.json(body, { status }),
+    });
+  assert.deepEqual(await api(duplicate)('/daily_signin'), duplicate);
+  for (const bad of [
+    { code: -2, msg: 'other private message' },
+    { code: 200, msg: '重复签到' },
+    { ...duplicate, success: false },
+    { ...duplicate, data: { code: 500 } },
+    { code: [-2], msg: '重复签到' },
+  ])
+    await assert.rejects(api(bad)('/daily_signin'), runtime.TaskError);
+  await assert.rejects(api(duplicate)('/vip/sign'), /HTTP 400/);
+  await assert.rejects(api(duplicate, 502)('/daily_signin'), /HTTP 502/);
+  await assert.rejects(api({ code: 429 })('/daily_signin'), runtime.RateLimitError);
+  await assert.rejects(
+    api({ code: -460, message: 'private' })('/vip/tasks/v1'),
+    (error) => error.message === '/vip/tasks/v1: code=-460',
+  );
+  const malformed = runtime.createApi({
+    fetchImpl: async () => new Response('private', { status: 400 }),
+  });
+  await assert.rejects(
+    malformed('/daily_signin'),
+    (error) => error.message === '/daily_signin: HTTP 400',
+  );
+});
+
 test('API只把参数放POST body，保留部署前缀', async () => {
   let observed;
   const api = runtime.createApi({
@@ -147,6 +178,52 @@ for (const value of [null, true, [1], '1e0', 1.1, -1]) {
     );
   });
 }
+
+test('外接 HTTP 按实际路径查询会员任务，遇 400 安全验证不降级，重复签到独立判定', async (context) => {
+  const { readTasks, taskSources } = require('../lib/panel/tasks');
+  const calls = [];
+  const server = http.createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1');
+    let json = '';
+    for await (const chunk of request) json += chunk;
+    calls.push([
+      request.method,
+      url.pathname,
+      Object.keys(Object.fromEntries(url.searchParams)),
+      JSON.parse(json),
+    ]);
+    response.writeHead(400, { 'Content-Type': 'application/json' });
+    response.end(
+      JSON.stringify(
+        url.pathname === '/api/daily_signin'
+          ? { code: -2, msg: '重复签到' }
+          : { code: -460, message: 'not for display' },
+      ),
+    );
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  context.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  const api = runtime.createApi({ baseUrl: 'http://127.0.0.1:' + server.address().port + '/api' });
+  const fixture = { cookie: 'fixture=offline' };
+  await assert.rejects(
+    readTasks(
+      taskSources('vip'),
+      (route) => api(route, { ...fixture, id: 104 }),
+      () => {},
+      104,
+    ),
+    { status: 422, message: /安全验证/ },
+  );
+  const daily = await api('/daily_signin', { ...fixture, type: 1 });
+  assert.equal(runtime.isDailyDuplicate('/daily_signin', daily), true);
+  assert.deepEqual(calls, [
+    ['POST', '/api/vip/tasks/v1', ['_nocache'], { ...fixture, id: 104 }],
+    ['POST', '/api/daily_signin', ['_nocache'], { ...fixture, type: 1 }],
+  ]);
+});
 
 test('请求超时与取消都终止本地替身请求', async (t) => {
   const server = http.createServer(() => {});

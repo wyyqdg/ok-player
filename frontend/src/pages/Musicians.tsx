@@ -5,7 +5,7 @@ import { AccountPicker } from '../components/AccountPicker';
 import { AccountTasks } from '../components/AccountTasks';
 import { Dialog, Notice } from '../components/Frame';
 import { SectionTabs } from '../components/Tabs';
-import { localTime } from '../display';
+import { artistFeedback, localTime } from '../display';
 import { accountLabel, symbolFor, type PanelProps, type Schedule, type TaskGroup } from '../types';
 
 type MusicianView = 'list' | 'tasks' | 'rewards' | 'works';
@@ -112,15 +112,121 @@ function MusicianSchedule({ plan, data, refresh }: PanelProps & { plan: Schedule
   );
 }
 
-function AccountHeading({ entry }: { entry: PanelProps['data']['accounts'][number] }) {
+function AccountHeading({
+  entry,
+  lookup,
+}: {
+  entry: PanelProps['data']['accounts'][number];
+  lookup: PanelProps;
+}) {
+  const [checking, setChecking] = useState(false);
+  const [candidate, setCandidate] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const unavailable =
+    lookup.data.latest?.status === 'running' ||
+    lookup.data.workers.some((worker) => worker.running && worker.slots?.includes(entry.id));
+  async function update(artist?: string) {
+    if (checking || unavailable) return;
+    setChecking(true);
+    setError('');
+    try {
+      await api.verify(entry.id, lookup.data.accountsRevision, artist);
+      if (artist) setCandidate(null);
+    } catch (reason) {
+      setError(failure(reason).message);
+    } finally {
+      await lookup.refresh();
+      setChecking(false);
+    }
+  }
+  const counts = entry.artistCounts;
+  const totals = [
+    counts?.musicSize != null && '歌曲 ' + counts.musicSize,
+    counts?.albumSize != null && '专辑 ' + counts.albumSize,
+    counts?.mvSize != null && 'MV ' + counts.mvSize,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const feedback = artistFeedback(entry);
   return (
-    <div>
+    <div className="artist-summary">
       <h2>{accountLabel(entry)}</h2>
-      <p className="hint">
-        {entry.artistId
-          ? '平台关联歌手 · ' + (entry.artistName || entry.artistId)
-          : '未返回关联歌手资料，不等于没有音乐人权限'}
-      </p>
+      <div role="status">
+        {entry.artistId && (
+          <p>
+            {entry.artistStatus === 'cached' ? '上次关联 · ' : '平台关联歌手 · '}
+            <a
+              href={'https://music.163.com/#/artist?id=' + entry.artistId}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {entry.artistName || '歌手 ' + entry.artistId}
+            </a>
+          </p>
+        )}
+        {totals && <p className="hint">{totals}</p>}
+        {feedback && <p className="hint">{feedback}</p>}
+        {!feedback && !entry.artistId && <p className="hint">尚未查询关联歌手，请刷新资料。</p>}
+        {entry.artistSource && (
+          <p className="hint">
+            {entry.artistStatus === 'cached' ? '上次来源' : '资料来源'} ·{' '}
+            <code>{entry.artistSource}</code>
+          </p>
+        )}
+      </div>
+      <div className="actions">
+        <button className="link-button" disabled={checking || unavailable} onClick={() => update()}>
+          <RefreshCw size={15} className={checking ? 'spin' : ''} />
+          {checking ? '正在核验…' : '刷新音乐人资料'}
+        </button>
+        <button
+          type="button"
+          className="link-button"
+          aria-expanded={candidate !== null}
+          disabled={checking || unavailable}
+          onClick={() => {
+            setCandidate(candidate === null ? '' : null);
+            setError('');
+          }}
+        >
+          {candidate === null ? '用歌手主页核对' : '收起核对'}
+        </button>
+      </div>
+      {candidate !== null && (
+        <form
+          className="artist-check"
+          aria-label={symbolFor(entry.id) + ' 歌手归属核对'}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (candidate.trim()) void update(candidate.trim());
+          }}
+        >
+          <label className="field">
+            歌手主页链接或歌手 ID
+            <input
+              type="text"
+              maxLength={300}
+              placeholder="请勿填写用户 UID"
+              autoComplete="off"
+              required
+              disabled={checking || unavailable}
+              value={candidate}
+              onChange={(event) => setCandidate(event.target.value)}
+            />
+          </label>
+          <p className="hint">
+            仅在网易云返回的主页归属与此账号一致时更新。不会改动任务或播放计划。
+          </p>
+          <button
+            type="submit"
+            className="button small"
+            disabled={checking || unavailable || !candidate.trim()}
+          >
+            核对归属
+          </button>
+        </form>
+      )}
+      {error && <Notice kind="error">{error}</Notice>}
     </div>
   );
 }
@@ -199,7 +305,7 @@ export function Musicians(props: PanelProps) {
             const plan = data.musicianSchedules?.find((item) => item.accountId === entry.id);
             return (
               <section className="card pad stack" key={entry.id}>
-                <AccountHeading entry={entry} />
+                <AccountHeading key={data.accountsRevision} entry={entry} lookup={props} />
                 <div className="actions">
                   <button
                     className="button small"
@@ -285,7 +391,7 @@ export function Musicians(props: PanelProps) {
           <div className="accounts-grid">
             {accounts.map((entry) => (
               <section className="card pad stack" key={entry.id}>
-                <AccountHeading entry={entry} />
+                <AccountHeading key={data.accountsRevision} entry={entry} lookup={props} />
                 <button
                   className="button small"
                   disabled={blocked}
@@ -304,7 +410,7 @@ export function Musicians(props: PanelProps) {
           <section className="card pad stack">
             <h2>云豆奖励与云贝任务</h2>
             <p className="muted">
-              音乐人周期和阶段任务提供云豆奖励；云贝是另一类任务。这里仅查询状态，实际领取可在签到管理执行“签到与领奖”，或在任务页领取音乐人奖励。
+              音乐人周期和阶段任务与云贝任务分开核验。打开清单只查询，有符合条件的奖励时，可单独确认“只领云豆”或“只领云贝”，不会顺带签到。
             </p>
             <div className="actions">
               <a className="button" href="#signin">
@@ -318,7 +424,7 @@ export function Musicians(props: PanelProps) {
           <div className="accounts-grid">
             {accounts.map((entry) => (
               <section className="card pad stack" key={entry.id}>
-                <AccountHeading entry={entry} />
+                <AccountHeading key={data.accountsRevision} entry={entry} lookup={props} />
                 <div className="actions">
                   <button className="button small" onClick={() => inspect(entry.id, 'yunbei')}>
                     查看云贝任务
@@ -347,16 +453,16 @@ export function Musicians(props: PanelProps) {
           <div className="accounts-grid">
             {accounts.map((entry) => (
               <section className="card pad stack" key={entry.id}>
-                <AccountHeading entry={entry} />
+                <AccountHeading key={data.accountsRevision} entry={entry} lookup={props} />
                 {entry.artistId ? (
                   <a className="button" href={'#playback/' + entry.artistId}>
                     打开歌手作品
                     <ArrowRight size={16} />
                   </a>
                 ) : (
-                  <p className="hint">
-                    平台未返回关联歌手资料，可前往播放管理按名字或歌手 ID 搜索。
-                  </p>
+                  <a className="button" href="#playback">
+                    按名字或歌手 ID 搜索
+                  </a>
                 )}
               </section>
             ))}
@@ -366,6 +472,7 @@ export function Musicians(props: PanelProps) {
 
       {task && task.revision === data.accountsRevision && (
         <AccountTasks
+          {...props}
           key={task.id + task.group}
           id={task.id}
           initialGroup={task.group}

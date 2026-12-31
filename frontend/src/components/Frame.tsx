@@ -64,14 +64,39 @@ const counterLabels: Record<string, string> = {
   balanceAfter: '当前余额',
   settlementPolls: '结算复核次数',
   settlementErrors: '复核异常',
-  unsettled: '待结算回执',
+  unsettled: '未结清回执',
+  uncertain: '其中受理结果未知',
+  omitted: '超出展示上限的条目',
   confirmedCount: '已确认数量',
 };
+
+function TaskRows({ items }: { items: Stage['items'] }) {
+  return (
+    <ul className="task-items">
+      {items.map((item, index) => (
+        <li key={item.label + index}>
+          <span data-state={item.status}>
+            <StateIcon state={item.status} />
+          </span>
+          <span>{item.label}</span>
+          <small>
+            {item.reason || stateLabels[item.status]}
+            {item.code !== undefined ? ' · 返回码 ' + item.code : ''}
+          </small>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function StageList({ stages }: { stages: Record<string, Stage> }) {
   return (
     <div className="stages">
       {Object.entries(stages).map(([key, stage]) => {
         const counters = stage.counters ?? {};
+        const client = stage.items.filter((item) => item.clientTask);
+        const clientCount = counters.clientTasks ?? client.length;
+        const automatic = stage.items.filter((item) => !item.clientTask);
         const description = (
           <>
             <span className="stage-dot" data-state={stage.status}>
@@ -91,27 +116,31 @@ export function StageList({ stages }: { stages: Record<string, Stage> }) {
             </div>
           );
         return (
-          <details key={key} className="stage" open={stage.status === 'failed' || key === 'signin'}>
+          <details
+            key={key}
+            className="stage"
+            open={stage.status === 'failed' || stage.status === 'pending' || key === 'signin'}
+          >
             <summary className="stage-head">
               {description}
               <ChevronRight size={15} />
             </summary>
             <div className="stage-body">
-              {stage.items.length > 0 && (
-                <ul className="task-items">
-                  {stage.items.map((item, index) => (
-                    <li key={item.label + index}>
-                      <span data-state={item.status}>
-                        <StateIcon state={item.status} />
-                      </span>
-                      <span>{item.label}</span>
-                      <small>
-                        {item.reason || stateLabels[item.status]}
-                        {item.code !== undefined ? ' · 返回码 ' + item.code : ''}
-                      </small>
-                    </li>
-                  ))}
-                </ul>
+              {automatic.length > 0 && <TaskRows items={automatic} />}
+              {client.length > 0 && (
+                <details className="client-tasks">
+                  <summary>
+                    <ChevronRight size={15} aria-hidden="true" />
+                    <span>
+                      App 任务 · {clientCount} 项未达标，不影响本次结果
+                      {clientCount > client.length && '（仅展示 ' + client.length + ' 项）'}
+                    </span>
+                  </summary>
+                  <TaskRows items={client} />
+                </details>
+              )}
+              {clientCount > 0 && !client.length && (
+                <p className="stage-note">另有 {clientCount} 项 App 任务未达标，不影响本次结果。</p>
               )}
               <div className="counter-row">
                 {Object.entries(counterLabels).map(
@@ -128,6 +157,14 @@ export function StageList({ stages }: { stages: Record<string, Stage> }) {
                   </span>
                 )}
               </div>
+              {key === 'musician-rewards' &&
+                counters.balanceBefore !== undefined &&
+                counters.balanceAfter !== undefined && (
+                  <p className="stage-note">
+                    {counters.balanceBefore === counters.balanceAfter ? '云豆余额无净变化。' : ''}
+                    余额变化不能单独证明某笔奖励已到账。
+                  </p>
+                )}
             </div>
           </details>
         );

@@ -92,7 +92,9 @@ function Details({ data, refresh, runId }: PanelProps & { runId: number }) {
             <p>{run.message}</p>
             {run.mode === 'check' && <Notice>本次仅核验，不发起签到、领奖或播放。</Notice>}
             {run.status === 'pending' && (
-              <Notice>待确认表示尚缺少完成证据。请查看各阶段原因，必要时稍后只读核验。</Notice>
+              <Notice>
+                待确认不等于签到失败。请查看标为待确认的阶段，稍后可只读核验，无需重复提交。
+              </Notice>
             )}
           </section>
           <section className="card pad stack">

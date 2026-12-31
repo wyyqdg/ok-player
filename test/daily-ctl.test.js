@@ -231,7 +231,7 @@ test('FM前后云贝核验分开保存，后置结果保留前置失败', async 
   const outcome = await runDaily(options(api));
   assert.equal(outcome.status, 'failed');
   assert.equal(outcome.details.stages['yunbei-rewards'].status, 'failed');
-  assert.equal(outcome.details.stages['yunbei-rewards-after-fm'].status, 'pending');
+  assert.equal(outcome.details.stages['yunbei-rewards-after-fm'].status, 'skipped');
   assert.ok(outcome.details.failed.includes('yunbei-rewards'));
 });
 
@@ -541,7 +541,8 @@ test('已明确发放与未完成不可领取状态分别处理', async () => {
   });
   const items = (await runDaily(options(api))).details.stages['musician-rewards'].details.items;
   assert.equal(items[0].status, 'completed');
-  assert.equal(items[1].status, 'pending');
+  assert.equal(items[1].status, 'skipped');
+  assert.equal(items[1].clientTask, true);
   assert.equal(count(api, '/musician/cloudbean/obtain'), 0);
 });
 

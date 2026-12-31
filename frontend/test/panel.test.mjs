@@ -48,6 +48,7 @@ function snapshot() {
     routeCount: 22,
     upstreamCount: 21,
     apiVersion: '4.42.1',
+    apiMode: 'builtin',
     canImport: false,
   };
 }
@@ -413,6 +414,282 @@ test('跨歌手选曲后把同一清单分配给六个听众，不提交播放�
   assert.ok(view.calls.every((call) => call.method === 'GET'));
 });
 
+test('空面板没有三账号占位或数量分母，添加默认从 A1 开始，签到和定时均有入口', async (context) => {
+  const data = snapshot();
+  data.accounts.forEach((entry) => {
+    entry.bound = false;
+  });
+  const view = mount(context, { data });
+  await until(() => view.find('.dashboard-hero a[href="#accounts"]'));
+  assert.equal(view.find('.metric b').textContent, '0 个');
+  assert.equal(view.find('.slot-row'), null);
+  assert.ok(!view.shown('0 / 3'));
+  view.go('signin');
+  await until(() => view.shown('请先添加一个账号'));
+  assert.ok(view.button('只读核验').disabled);
+  assert.equal(view.find('input[name="signin-account"]'), null);
+  view.go('schedule');
+  await until(() => view.shown('先添加至少一个账号'));
+  assert.ok(!view.find('select[aria-label="定时账号"]'));
+  view.go('accounts');
+  await until(() => view.button('添加账号'));
+  assert.equal(view.find('.account-card'), null);
+  assert.ok(!view.shown('绑定 A3'));
+  view.button('添加账号').click();
+  await until(() => view.find('dialog select'));
+  assert.equal(view.find('dialog select').value, 'account1');
+  assert.ok(view.button('扫码登录') && view.button('手机号登录') && view.button('导入本人 CK'));
+  assert.ok(view.calls.every((call) => call.method === 'GET'));
+});
+
+test('单账号即可单独签到和设置定时，只有组合播放才要求其他账号', async (context) => {
+  const data = snapshot();
+  data.accounts.forEach((entry) => {
+    entry.bound = entry.id === 'account1';
+  });
+  const view = mount(context, { data });
+  await until(() => view.shown('打开签到管理'));
+  assert.equal(view.find('.metric b').textContent, '1 个');
+  assert.equal(view.window.document.querySelectorAll('.slot-row').length, 1);
+  view.go('accounts');
+  await until(() => view.button('重新登录 A1'));
+  assert.equal(view.window.document.querySelectorAll('.account-card').length, 1);
+  view.button('添加账号').click();
+  await until(() => view.find('dialog select'));
+  assert.equal(view.find('dialog select').value, 'account2');
+  view.button('取消绑定').click();
+  view.go('signin');
+  await until(() => view.button('只读核验'));
+  assert.equal(view.find('input[name="signin-account"]:checked').value, 'account1');
+  assert.ok(!view.button('只读核验').disabled);
+  view.go('schedule');
+  await until(() => view.find('select[aria-label="定时账号"]'));
+  const choices = view.find('select[aria-label="定时账号"]');
+  assert.equal(choices.options.length, 1);
+  assert.equal(choices.value, 'account1');
+  view.find('input[role="switch"]').click();
+  await until(() => !view.button('保存计划').disabled);
+  view.go('playback/background');
+  await until(() => view.find('input[name="playback-profile"][value="together"]'));
+  assert.ok(!view.button('只读核验').disabled);
+  view.find('input[name="playback-profile"][value="together"]').click();
+  await until(() => view.shown('一起听需要两个不同账号'));
+  assert.equal(view.find('select[aria-label="一起听成员"]').value, '');
+  assert.ok(view.button('只读核验').disabled);
+  view.find('input[name="playback-profile"][value="full"]').click();
+  await until(() => view.shown('需要三个不同账号'));
+  assert.ok(!view.shown('请先绑定 A'));
+  assert.ok(view.calls.every((call) => call.method === 'GET'));
+});
+
+test('两个账号可以选择一起听，不出现第三个占位', async (context) => {
+  const data = snapshot();
+  data.accounts[1].bound = true;
+  const view = mount(context, { data, hash: '#playback/background' });
+  await until(() => view.find('input[name="playback-profile"][value="together"]'));
+  view.find('input[name="playback-profile"][value="together"]').click();
+  await until(() => view.find('select[aria-label="一起听成员"]'));
+  assert.equal(view.find('select[aria-label="一起听成员"]').value, 'account1');
+  assert.equal(view.find('select[aria-label="一起听成员"]').options.length, 1);
+  assert.ok(!view.button('只读核验').disabled);
+  assert.ok(view.calls.every((call) => call.method === 'GET'));
+});
+
+test('多账号首页显示实际数量、管理页可按备注查找并继续添加，编号按数字排序', async (context) => {
+  const data = snapshot();
+  data.accounts = [10, 2, 1, 4, 6, 7, 3].map((number) => ({
+    id: 'account' + number,
+    bound: true,
+    remark: number === 10 ? '通勤' : '',
+  }));
+  data.nextAccountId = 'account11';
+  const view = mount(context, { data });
+  await until(() => view.shown('到账号管理查看全部'));
+  assert.equal(view.find('.metric b').textContent, '7 个');
+  assert.equal(view.window.document.querySelectorAll('.slot-row').length, 6);
+  view.go('accounts');
+  await until(() => view.find('input[type="search"]'));
+  const symbols = () =>
+    Array.from(
+      view.window.document.querySelectorAll('.account-card .avatar'),
+      (element) => element.textContent,
+    );
+  assert.deepEqual(symbols(), ['A1', 'A2', 'A3', 'A4', 'A6', 'A7', 'A10']);
+  view.input(view.find('input[type="search"]'), '通勤');
+  await until(() => view.shown('找到 1 个账号'));
+  assert.deepEqual(symbols(), ['A10']);
+  view.button('添加账号').click();
+  await until(() => view.shown('绑定 A11'));
+  assert.ok(view.calls.every((call) => call.method === 'GET'));
+});
+
+test('音乐人资料按需刷新后直接显示作品入口，任务清单展示权益和会员进度', async (context) => {
+  const data = snapshot();
+  const view = mount(context, {
+    data,
+    hash: '#musicians',
+    reply: ({ path }) => {
+      if (path.endsWith('/account3/verify')) {
+        data.accounts[0].artistId = 901;
+        data.accounts[0].artistName = '演示歌手';
+        return Response.json({ verified: true });
+      }
+      if (path.endsWith('/tasks?group=musician'))
+        return Response.json([{ title: '音乐人黑胶权益', rows: [], note: '音乐人黑胶权益已开通' }]);
+      if (path.endsWith('/tasks?group=vip'))
+        return Response.json([
+          {
+            title: '会员任务 · 新版',
+            rows: [{ name: '浏览会员中心', state: 'manual', detail: '进度 0 / 1' }],
+          },
+        ]);
+      return Response.json({}, { status: 404 });
+    },
+  });
+  await until(() => view.button('刷新音乐人资料'));
+  assert.ok(!view.calls.some((call) => call.method === 'POST'));
+  view.button('刷新音乐人资料').click();
+  await until(() => view.shown('平台关联歌手 · 演示歌手'));
+  assert.ok(view.find('a[href="#playback/901"]'));
+  view.button('查看音乐人任务').click();
+  await until(() => view.shown('音乐人黑胶权益已开通'));
+  assert.ok(!view.shown('平台未返回任务'));
+  view.button('会员').click();
+  await until(() => view.shown('浏览会员中心'));
+  assert.ok(view.shown('进度 0 / 1'));
+  assert.equal(view.window.document.querySelectorAll('.task-sections section').length, 1);
+  assert.deepEqual(
+    view.calls.filter((call) => call.method === 'POST').map((call) => call.path),
+    ['/control/accounts/account3/verify'],
+  );
+});
+
+test('音乐人任务、云豆和作品页都能主动刷新，区分未知身份、未关联和上次资料', async (context) => {
+  const data = snapshot();
+  const account = data.accounts[0];
+  const states = [
+    { artistStatus: 'unavailable' },
+    { artistStatus: 'unlinked' },
+    { artistStatus: 'cached', artistId: 902, artistName: '上次的歌手' },
+  ];
+  const view = mount(context, {
+    data,
+    hash: '#musicians',
+    reply: ({ path }) => {
+      if (path.endsWith('/account3/verify')) {
+        Object.assign(account, states.shift());
+        return Response.json({ verified: true, artistStatus: account.artistStatus });
+      }
+      return Response.json({}, { status: 404 });
+    },
+  });
+  await until(() => view.button('任务'));
+  for (const [tab, description] of [
+    ['任务', '音乐人资料暂不可用'],
+    ['云豆奖励', '不能据此判断音乐人权限'],
+    ['作品', '上次关联 · 上次的歌手'],
+  ]) {
+    view.button(tab).click();
+    await until(() => view.button(tab).getAttribute('aria-pressed') === 'true');
+    view.button('刷新音乐人资料').click();
+    await until(() => view.shown(description));
+  }
+  assert.ok(view.find('a[href="#playback/902"]'));
+  assert.equal(view.calls.filter((call) => call.method === 'POST').length, 3);
+});
+
+test('手动核对歌手归属只发给所选账号，拒绝后可更正，显示资料来源与零作品数', async (context) => {
+  const data = snapshot();
+  data.accounts[1].bound = true;
+  data.accounts[1].artistStatus = 'unlinked';
+  const view = mount(context, {
+    data,
+    hash: '#musicians',
+    reply: ({ path, body }) => {
+      if (path.endsWith('/account1/verify')) {
+        if (body.artist !== 'https://music.163.com/#/artist?id=342')
+          return Response.json({ error: '该歌手主页没有确认属于当前账号' }, { status: 422 });
+        Object.assign(data.accounts[1], {
+          artistId: 342,
+          artistName: '本人歌手',
+          artistStatus: 'linked',
+          artistSource: '/artist/detail',
+          artistCounts: { musicSize: 5, albumSize: 0 },
+        });
+        return Response.json({ verified: true, artistStatus: 'linked' });
+      }
+      return Response.json({}, { status: 404 });
+    },
+  });
+  await until(() => view.button('用歌手主页核对'));
+  const headings = view.window.document.querySelectorAll('.artist-summary');
+  assert.equal(headings.length, 2);
+  headings[1].querySelector('button[aria-expanded]').click();
+  await until(() => view.find('form[aria-label="A1 歌手归属核对"] input'));
+  assert.ok(view.button('核对归属').disabled);
+  view.input(view.find('.artist-check input'), '123');
+  await until(() => !view.button('核对归属').disabled);
+  view.button('核对归属').click();
+  await until(
+    () => view.shown('该歌手主页没有确认属于当前账号') && !view.button('核对归属').disabled,
+  );
+  assert.equal(view.find('a[href="#playback/123"]'), null);
+  view.input(view.find('.artist-check input'), ' https://music.163.com/#/artist?id=342 ');
+  await wait(10);
+  view.button('核对归属').click();
+  await until(() => view.shown('平台关联歌手 · 本人歌手'));
+  assert.ok(view.shown('歌曲 5 · 专辑 0'));
+  assert.ok(view.shown('资料来源 · /artist/detail'));
+  assert.equal(view.find('.artist-check'), null);
+  const writes = view.calls.filter((call) => call.method === 'POST');
+  assert.deepEqual(
+    writes.map((call) => call.path),
+    Array(2).fill('/control/accounts/account1/verify'),
+  );
+  assert.deepEqual(writes[1].body, {
+    accountsRevision: 'first',
+    artist: 'https://music.163.com/#/artist?id=342',
+  });
+});
+
+test('账号列表变化清空歌手核对输入，账号页区分登录核验与安全验证', async (context) => {
+  const data = snapshot();
+  const view = mount(context, {
+    data,
+    hash: '#musicians',
+    reply: () => {
+      const result = { artistStatus: 'unavailable', artistIssue: 'verification' };
+      Object.assign(data.accounts[0], result);
+      return Response.json({ verified: true, ...result });
+    },
+  });
+  await until(() => view.button('用歌手主页核对'));
+  view.button('用歌手主页核对').click();
+  await until(() => view.find('.artist-check input'));
+  view.input(view.find('.artist-check input'), '123');
+  data.accountsRevision = 'changed';
+  view.find('[aria-label="刷新状态"]').click();
+  await until(() => !view.find('.artist-check input'));
+  assert.ok(!view.calls.some((call) => call.method === 'POST'));
+  view.go('accounts');
+  await until(() => view.button('核验身份'));
+  view.button('核验身份').click();
+  await until(() => view.shown('身份核验通过。网易云要求安全验证'));
+  assert.ok(view.shown('前往音乐人管理核对歌手'));
+});
+
+test('系统设置和接口目录区分实际接口来源、收录数与连通状态', async (context) => {
+  const data = snapshot();
+  const view = mount(context, { data, hash: '#settings' });
+  await until(() => view.shown('内置模块'));
+  assert.ok(view.shown('已收录接口') && !view.shown('可用接口'));
+  data.apiMode = 'external';
+  view.find('[aria-label="刷新状态"]').click();
+  await until(() => view.shown('外接服务') && view.shown('PROJECT_API_URL'));
+  view.go('routes');
+  await until(() => view.shown('不是连通性测试结果'));
+});
+
 test('数据总览只读展示；定时任务轮询保留草稿并可启用', async (context) => {
   const view = mount(context);
   await until(() => view.shown('已绑定账号') && view.shown('打开签到管理'));
@@ -467,6 +744,56 @@ test('多窗口修改计划出现冲突，保留草稿直到手动采用最新�
   assert.equal(view.calls.filter((call) => call.method === 'PUT').length, 1);
 });
 
+test('运行明细单列 App 任务，复用项不显示旧返回码，余额未变不判断发放', async (context) => {
+  const data = snapshot();
+  data.latest = {
+    accountId: 'account1',
+    pair: [],
+    id: 2,
+    mode: 'run',
+    source: 'manual',
+    day: data.day,
+    profile: 'rewards',
+    startedAt: data.now,
+    endedAt: data.now,
+    status: 'completed',
+    message: '本次自动操作已完成',
+    stages: {
+      signin: {
+        status: 'completed',
+        message: '本次成功 4 项 · 复用当日回执 1 项',
+        counters: {},
+        items: [
+          { label: '每日签到', status: 'completed', code: 200 },
+          { label: '音乐人签到', status: 'skipped', reason: '复用当日成功回执，未重复提交' },
+        ],
+      },
+      'musician-rewards': {
+        status: 'completed',
+        message: '奖励核验完成',
+        counters: { balanceBefore: 106, balanceAfter: 106, clientTasks: 2, omitted: 1 },
+        items: [
+          { label: '音乐人中心签到', status: 'completed', reason: '平台已明确标记奖励发放' },
+          { label: '发布一条歌曲MV', status: 'skipped', reason: '尚未开始', clientTask: true },
+        ],
+      },
+    },
+  };
+  const view = mount(context, { hash: '#runs/2', data });
+  await until(() => view.find('.client-tasks'));
+  assert.ok(view.shown('本次成功 4 项 · 复用当日回执 1 项'));
+  const signin = view.find('details.stage');
+  assert.equal(signin.open, true);
+  assert.match(signin.querySelector('li').textContent, /返回码 200/);
+  assert.doesNotMatch(signin.querySelector('li:last-child').textContent, /返回码/);
+  assert.ok(view.shown('云豆余额无净变化。余额变化不能单独证明某笔奖励已到账。'));
+  const client = view.find('.client-tasks');
+  assert.equal(client.open, false);
+  assert.match(client.querySelector('summary').textContent, /2 项未达标.*仅展示 1 项/);
+  assert.match(client.textContent, /发布一条歌曲MV/);
+  assert.doesNotMatch(client.textContent, /音乐人中心签到/);
+});
+
 test('只读核验展示真实状态、历史筛选和按编号停止，不触发写入运行', async (context) => {
   const view = mount(context, {
     hash: '#signin',
@@ -509,6 +836,7 @@ test('只读核验展示真实状态、历史筛选和按编号停止，不触�
   await until(() => view.shown('核验进行中'));
   view.go('runs/15');
   await until(() => view.shown('返回全部记录') && view.shown('只读不发送签到'));
+  assert.equal(view.find('details.stage').open, true);
   view.button('停止总控').click();
   await until(() => view.button('确认停止'));
   view.button('确认停止').click();
@@ -769,6 +1097,205 @@ test('按账号查看图文笔记和云贝任务，仅按需查询，切换分�
   assert.ok(view.calls.every((call) => call.method === 'GET'));
 });
 
+test('任务清单只在确认后提交当前账号单类领奖，取消、切换分类和重复点击不会误提交', async (context) => {
+  const pending = Promise.withResolvers();
+  const view = mount(context, {
+    hash: '#accounts',
+    reply: ({ path }) => {
+      if (path === '/control/runs') return pending.promise;
+      if (path.endsWith('/account3/tasks?group=musician'))
+        return Response.json([
+          {
+            title: '周期任务',
+            route: '/musician/tasks',
+            rows: [
+              {
+                name: '学习创作指南',
+                progress: '3 / 3',
+                reward: '5 云豆',
+                requirement: '阅读三篇文章',
+                state: 'ready',
+                detail: '复核领取回执',
+              },
+            ],
+          },
+          { title: '阶段任务', route: '/musician/tasks/new', rows: [] },
+          {
+            title: '音乐人黑胶权益',
+            route: '/musician/vip/tasks',
+            rows: [],
+            issue: '无法识别',
+            shape: 'data 对象',
+          },
+        ]);
+      if (path.endsWith('/account3/tasks?group=yunbei'))
+        return Response.json([
+          {
+            title: '全部任务',
+            route: '/yunbei/tasks',
+            rows: [{ name: '听歌奖励', state: 'ready', detail: '复核领取回执' }],
+          },
+        ]);
+      return Response.json([], { status: 400 });
+    },
+  });
+  const runs = () => view.calls.filter((call) => call.path === '/control/runs');
+  await until(() => view.button('查看任务清单'));
+  view.button('查看任务清单').click();
+  await until(() => view.button('只领云豆'));
+  for (const text of ['阅读三篇文章', '3 / 3', '5 云豆', '/musician/tasks/new', 'data 对象'])
+    assert.ok(view.shown(text));
+  view.button('只领云豆').click();
+  await until(() => view.button('确认领取'));
+  assert.ok(view.shown('A3 · 只领云豆'));
+  view.button('取消').click();
+  await until(() => view.button('只领云豆'));
+  view.button('只领云豆').click();
+  await until(() => view.button('确认领取'));
+  view.button('云贝').click();
+  await until(() => view.button('只领云贝'));
+  assert.ok(!view.button('确认领取'));
+  view.button('只领云贝').click();
+  await until(() => view.shown('A3 · 只领云贝'));
+  assert.equal(runs().length, 0);
+  const confirm = view.button('确认领取');
+  confirm.click();
+  confirm.click();
+  await until(() => view.button('正在提交…'));
+  assert.ok(view.button('音乐人').disabled && view.button('重新查询').disabled);
+  assert.deepEqual(
+    runs().map((call) => call.body),
+    [
+      {
+        profile: 'yunbei',
+        mode: 'run',
+        accountIds: ['account3'],
+        pair: [],
+        accountsRevision: 'first',
+      },
+    ],
+  );
+  pending.resolve(Response.json({ id: 93 }, { status: 202 }));
+  await until(() => view.find('dialog a[href="#runs/93"]'));
+  assert.ok(view.shown('不代表已到账'));
+  assert.ok(!view.button('只领云贝'));
+});
+
+test('会员清单可单独确认成长值，不把进度当成已到账，不把请求错误当成功', async (context) => {
+  const view = mount(context, {
+    hash: '#accounts',
+    reply: ({ path }) => {
+      if (path === '/control/runs') return Response.json({ error: '账号已变更' }, { status: 409 });
+      if (path.endsWith('group=vip'))
+        return Response.json([
+          {
+            title: '会员任务 · 旧版',
+            route: '/vip/tasks',
+            rows: [
+              {
+                name: '会员任务示例',
+                state: 'done',
+                detail: '进度 1 / 1',
+                progress: '1 / 1',
+                hint: '请在 App 核对领取状态',
+              },
+            ],
+          },
+        ]);
+      return Response.json([]);
+    },
+  });
+  await until(() => view.button('查看任务清单'));
+  view.button('查看任务清单').click();
+  await until(() => view.button('会员'));
+  view.button('会员').click();
+  await until(() => view.button('只领成长值'));
+  assert.ok(view.shown('请在 App 核对领取状态'));
+  assert.ok(!view.shown('待核验领取'));
+  view.button('只领成长值').click();
+  await until(() => view.shown('由平台判断可领项目'));
+  assert.ok(view.calls.every((call) => call.method === 'GET'));
+  view.button('确认领取').click();
+  await until(() => view.shown('先核对运行记录'));
+  assert.ok(!view.button('只领成长值'));
+  assert.ok(!view.find('dialog a[href^="#runs/"]'));
+  assert.deepEqual(
+    view.calls.filter((call) => call.method === 'POST').map((call) => call.body),
+    [
+      {
+        profile: 'growth',
+        mode: 'run',
+        accountIds: ['account3'],
+        pair: [],
+        accountsRevision: 'first',
+      },
+    ],
+  );
+});
+
+test('云豆清单缺阶段时禁止部分领取，重查后只按最新清单提交', async (context) => {
+  let complete = false;
+  const view = mount(context, {
+    hash: '#accounts',
+    reply: ({ path }) => {
+      if (path === '/control/runs') return Response.json({ id: 94 }, { status: 202 });
+      return Response.json([
+        {
+          title: '周期任务',
+          route: '/musician/tasks',
+          rows: [{ name: '创作', state: 'ready', detail: '复核领取回执' }],
+        },
+        {
+          title: '阶段任务',
+          route: '/musician/tasks/new',
+          rows: [],
+          issue: complete ? undefined : '平台拒绝访问',
+        },
+      ]);
+    },
+  });
+  await until(() => view.button('查看任务清单'));
+  view.button('查看任务清单').click();
+  await until(() => view.shown('清单未读全'));
+  assert.ok(!view.button('只领云豆'));
+  complete = true;
+  view.button('重新查询').click();
+  await until(() => view.button('只领云豆'));
+  view.button('只领云豆').click();
+  await until(() => view.button('确认领取'));
+  view.button('确认领取').click();
+  await until(() => view.find('dialog a[href="#runs/94"]'));
+  assert.deepEqual(
+    view.calls.filter((call) => call.method === 'POST').map((call) => call.body),
+    [
+      {
+        profile: 'cloudbean',
+        mode: 'run',
+        accountIds: ['account3'],
+        pair: [],
+        accountsRevision: 'first',
+      },
+    ],
+  );
+});
+
+test('定时任务可选择只领云贝或只领云豆，不要求播放搭档', async (context) => {
+  const view = mount(context, { hash: '#schedule' });
+  await until(() => view.button('保存计划'));
+  const select = view.find('option[value="cloudbean"]').parentElement;
+  assert.ok(select.querySelector('option[value="yunbei"]'));
+  view.input(select, 'cloudbean');
+  await until(() => view.shown('重新读取音乐人周期和阶段任务'));
+  view.find('input[role="switch"]').click();
+  await until(() => !view.button('保存计划').disabled);
+  view.button('保存计划').click();
+  await until(() => view.shown('已保存，下次运行'));
+  const saved = view.calls.find((call) => call.method === 'PUT').body;
+  assert.equal(saved.profile, 'cloudbean');
+  assert.deepEqual(saved.pair, []);
+  assert.equal(saved.accountId, 'account3');
+});
+
 test('添加第四个账号后等待列表刷新再开放下一次绑定、编辑备注和历史查询', async (context) => {
   const data = snapshot();
   const refreshed = Promise.withResolvers();
@@ -853,8 +1380,8 @@ test('短信登录保留区号与前导零，发送后锁定号码，确认前�
       return Response.json({}, { status: 400 });
     },
   });
-  await until(() => view.button('绑定 A1'));
-  view.button('绑定 A1').click();
+  await until(() => view.button('添加账号'));
+  view.button('添加账号').click();
   await until(() => view.button('手机号登录'));
   assert.ok(!view.calls.some((call) => call.path.includes('/accounts/')));
   view.button('手机号登录').click();
@@ -961,14 +1488,17 @@ test('扫码只使用所选位置，关闭撤销票据，确认后刷新绑定�
       return Response.json({}, { status: 404 });
     },
   });
-  await until(() => view.button('绑定 A1'));
-  view.button('绑定 A1').click();
+  await until(() => view.button('添加账号'));
+  view.button('添加账号').click();
   await until(() => view.button('扫码登录'));
   view.button('扫码登录').click();
   await until(() => view.find('dialog img'));
   view.button('取消绑定').click();
   await until(() => view.calls.some((call) => call.path === '/control/accounts/account1/cancel'));
-  view.button('绑定 A3').click();
+  view.button('添加账号').click();
+  await until(() => view.find('dialog select[aria-label="新账号编号"]'));
+  view.input(view.find('dialog select[aria-label="新账号编号"]'), 'account3');
+  await until(() => view.shown('绑定 A3'));
   await until(() => view.button('扫码登录'));
   view.button('扫码登录').click();
   await until(() => view.shown('A3 已通过身份核验并绑定'));
@@ -993,8 +1523,8 @@ test('二维码使用服务端剩余时间，到期移除图片并停止轮询�
       return Response.json({ ok: true });
     },
   });
-  await until(() => view.button('绑定 A1'));
-  view.button('绑定 A1').click();
+  await until(() => view.button('添加账号'));
+  view.button('添加账号').click();
   await until(() => view.button('扫码登录'));
   view.button('扫码登录').click();
   await until(() => view.shown('二维码剩余 1 秒'));

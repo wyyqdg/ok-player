@@ -22,7 +22,7 @@ if (require.main === module) {
       if (args.includes('--help'))
         return runtime.result(
           'completed',
-          'node daily-ctl.js [--profile=signin|basic|musician|rewards|full] [--check | --status]；退出码0=完成，2=待完成，1=失败，75=总控占用',
+          'node daily-ctl.js [--profile=signin|basic|musician|cloudbean|yunbei|growth|rewards|full] [--check | --status]；退出码0=完成，2=待完成，1=失败，75=总控占用',
         );
       if (args.includes('--status')) {
         const state = savedState(runtime.readJson(path.join(stateDir, 'daily-state.json')));

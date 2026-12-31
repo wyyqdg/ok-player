@@ -34,7 +34,7 @@ export function Signin({ data, refresh }: PanelProps) {
   const [profile, setProfile] = useState<Profile>(
     initialPlan && isScope(initialPlan.profile) ? initialPlan.profile : 'signin',
   );
-  const [ids, setIds] = useState([initialAccount]);
+  const [ids, setIds] = useState(initialAccount ? [initialAccount] : []);
   const [accountsRevision, setAccountsRevision] = useState(data.accountsRevision);
   const [pending, setPending] = useState<'check' | 'run' | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -117,7 +117,7 @@ export function Signin({ data, refresh }: PanelProps) {
               onClick={() => {
                 setIssue('');
                 setAccountsRevision(data.accountsRevision);
-                setIds([defaultAccount(data)]);
+                setIds(initialAccount ? [initialAccount] : []);
               }}
             >
               重置并重新选择

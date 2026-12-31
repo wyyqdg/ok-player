@@ -259,7 +259,7 @@ function BackgroundPlayback({ data, refresh }: PanelProps) {
   const [issue, setIssue] = useState('');
   const running = data.latest?.status === 'running';
   const stale = revision !== data.accountsRevision;
-  const ids = [accountId];
+  const ids = accountId ? [accountId] : [];
   const target = profile === 'solo' ? ids : pair;
   const missing = requirements(data, profile, ids, pair);
   const blocked = Boolean(pending || running || missing || stale);
@@ -402,7 +402,7 @@ function BackgroundPlayback({ data, refresh }: PanelProps) {
         }
         disabled={Boolean(pending || running)}
       />
-      {profile === 'solo' && <p className="hint">独立播放：{symbolFor(accountId)}</p>}
+      {profile === 'solo' && accountId && <p className="hint">独立播放：{symbolFor(accountId)}</p>}
       {profile !== 'solo' && pair.every(Boolean) && (
         <p className="hint">
           {profile === 'full' && '主账号：' + symbolFor(accountId) + ' · '}

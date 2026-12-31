@@ -851,7 +851,8 @@ fieldset:disabled .profile-select label {
 .avatar {
   display: inline-grid;
   place-items: center;
-  width: 40px;
+  min-width: 40px;
+  padding: 0 6px;
   height: 40px;
   color: var(--accent-dark);
   background: var(--accent-ink);
@@ -872,15 +873,12 @@ fieldset:disabled .profile-select label {
 }
 .account-card .avatar {
   height: 51px;
-  width: 51px;
+  min-width: 51px;
   border-radius: 17px;
   font-size: 18px;
 }
 .account-card .hint {
-  min-height: 3.5em;
-}
-.account-card .fine {
-  min-height: 0;
+  overflow-wrap: anywhere;
 }
 .identity {
   display: grid;
@@ -898,6 +896,26 @@ fieldset:disabled .profile-select label {
 .identity b {
   color: var(--text);
   font-size: 15px;
+}
+.artist-summary,
+.artist-check {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.artist-summary .actions {
+  column-gap: 18px;
+  row-gap: 6px;
+}
+.artist-check {
+  background: #f6f7fb;
+  border-radius: 12px;
+  padding: 14px;
+}
+.artist-check input {
+  min-width: 0;
+  width: 100%;
 }
 .dialog {
   border: 0;
@@ -920,6 +938,36 @@ body:has(dialog[open]) {
 }
 .dialog:has(.task-sections) {
   width: min(540px, calc(100vw - 32px));
+  max-height: 92dvh;
+  overflow-y: auto;
+}
+.claim-bar {
+  background: var(--accent-ink);
+  border-radius: 12px;
+  font-size: 14px;
+  padding: 12px;
+}
+.claim-bar p {
+  margin: 0 0 10px;
+}
+.task-route {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+.task-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 12px;
+  font-size: 14px;
+  margin: 7px 0;
+}
+.task-facts dt {
+  color: var(--muted);
+}
+.task-facts dd {
+  margin: 0;
 }
 .task-sections {
   max-height: 48dvh;
@@ -954,6 +1002,11 @@ body:has(dialog[open]) {
 }
 .task-entry .ready {
   color: var(--accent-dark);
+}
+.task-entry .client,
+.task-entry .covered,
+.task-items [data-state='skipped'] {
+  color: var(--muted);
 }
 .login-method {
   display: grid;
@@ -1112,7 +1165,7 @@ summary.stage-head {
 summary::-webkit-details-marker {
   display: none;
 }
-details[open] summary > svg {
+details[open] > summary > svg {
   transform: rotate(90deg);
 }
 .stage-note,
@@ -1177,7 +1230,23 @@ details[open] summary > svg {
   gap: 6px 12px;
   flex-wrap: wrap;
 }
-.task-items + .counter-row:not(:empty) {
+.client-tasks {
+  font-size: 13px;
+}
+.client-tasks summary {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  list-style: none;
+  color: var(--accent-dark);
+  cursor: pointer;
+}
+.task-items + .client-tasks,
+.client-tasks .task-items,
+.task-items + .counter-row:not(:empty),
+.client-tasks + .counter-row:not(:empty) {
   margin-top: 9px;
 }
 .side-nav .side-caption {
@@ -1518,11 +1587,12 @@ details[open] summary > svg {
     gap: 16px;
     padding: 20px 16px 36px;
   }
-  .account-card .hint {
-    min-height: 0;
-  }
   .account-card {
-    gap: 14px;
+    gap: 12px;
+  }
+  .account-card .identity {
+    min-height: 0;
+    padding: 12px 8px;
   }
   .run-list .list-label {
     display: none;

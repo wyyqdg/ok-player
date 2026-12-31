@@ -68,6 +68,23 @@ test('音乐人任务页访问路由映射页面地址和任务ID', async () => 
   assert.equal(result, response);
 });
 
+test('原生用户详情使用 uid，歌手主页使用独立的歌手 id 且不传登录信息', async () => {
+  const calls = [];
+  const request = async (path, body, options) => {
+    calls.push([path, body, options.crypto, Boolean(options.cookie)]);
+    return { status: 200, body: { code: 200 } };
+  };
+  for (const route of ['/user/detail', '/user/detail/new'])
+    await invoke(route, { uid: 820, cookie: 'MUSIC_U=offline' }, request);
+  await invoke('/artist/detail', { id: 410 }, request);
+  assert.deepEqual(calls, [
+    ['/api/v1/user/detail/820', {}, 'weapi', true],
+    ['/api/w/v1/user/detail/820', { all: 'true', userId: 820 }, 'eapi', true],
+    ['/api/artist/head/info/get', { id: 410 }, '', false],
+  ]);
+  assert.throws(() => handlerFor('/musician/role'), /未注册/);
+});
+
 test('不感兴趣列表使用 xeapi 且无需额外参数', async () => {
   let captured;
   await dislikeList({ cookie: 'fixture-cookie' }, async (...args) => {
@@ -142,6 +159,37 @@ test('新版VIP任务清单路由为 /vip/tasks/v1，使用 xeapi 和平台字�
   assert.equal(result, response);
 });
 
+test('面板四类任务清单的十条只读路由都指向预期的上游模块，只有新版会员需要用户 ID', async () => {
+  const { taskSources } = require('../lib/panel/tasks');
+  const routes = ['musician', 'vip', 'yunbei', 'editor'].flatMap(taskSources);
+  const calls = [];
+  for (const [, route] of routes) {
+    const params = { cookie: 'MUSIC_U=offline' };
+    if (route === '/vip/tasks/v1') params.id = 820;
+    await invoke(route, params, async (uri, body, options) => {
+      assert.equal(options.cookie.MUSIC_U, 'offline');
+      calls.push([uri, body, options.crypto]);
+      return { status: 200, body: { code: 200 } };
+    });
+  }
+  assert.deepEqual(calls, [
+    ['/api/nmusician/workbench/mission/cycle/list', {}, 'weapi'],
+    ['/api/nmusician/workbench/mission/stage/list', {}, 'weapi'],
+    ['/api/nmusician/workbench/special/right/vip/info', {}, 'eapi'],
+    [
+      '/api/middle/vip/mission/user/progress/list',
+      { taskType: 'app_vip_task_center', userId: 820 },
+      'xeapi',
+    ],
+    ['/api/vipnewcenter/app/level/task/list', {}, 'weapi'],
+    ['/api/usertool/task/list/all', {}, 'weapi'],
+    ['/api/usertool/task/todo/query', {}, 'weapi'],
+    ['/api/ad/power/yunbei/distribution/list', {}, 'weapi'],
+    ['/api/rep/ugc/user/get', {}, 'eapi'],
+    ['/api/rep/ugc/user/vip', {}, 'eapi'],
+  ]);
+});
+
 test('VIP成长值按ID领取和一键领取使用各自的上游接口', async () => {
   const calls = [];
   const request = async (...args) => {
@@ -166,6 +214,10 @@ test('接口目录覆盖上游完整注册表，仅增加本地音乐人兼容�
     { 'daily_signin.js': '/daily_signin' },
     false,
   );
+  const { taskSources } = require('../lib/panel/tasks');
+  const registeredVip = definitions.find(({ identifier }) => identifier === 'vip_tasks_v1');
+  assert.equal(registeredVip?.route, '/vip/tasks/v1');
+  assert.equal(taskSources('vip')[0][1], registeredVip.route);
   assert.deepEqual(
     catalog
       .filter((entry) => !entry.local)
@@ -205,6 +257,7 @@ test('签到和只读核验所用上游路径都存在', () => {
   const modules = [
     'daily-ctl.js',
     'lib/task-runtime.js',
+    'lib/panel/artist-profile.js',
     'lib/panel/bindings.js',
     'lib/panel/tasks.js',
     'lib/playback-checks.js',
@@ -237,6 +290,17 @@ test('内置上游只还原每日签到明确的重复回执，其他失败不�
     throw error;
   };
   assert.deepEqual(await invoke('/daily_signin', { type: 1 }, reject(duplicate)), duplicate.body);
+  await assert.rejects(
+    invoke(
+      '/daily_signin',
+      {},
+      reject({
+        ...duplicate,
+        body: { ...duplicate.body, success: false },
+      }),
+    ),
+    /失败标志/,
+  );
   for (const error of [
     { ...duplicate, status: 502 },
     { status: 400, body: { code: -2, msg: '未知错误' } },
@@ -288,9 +352,25 @@ test('五项签到实际加载上游模块，检查调用路径、身份隔离�
   );
 });
 
+test('VIP 两步签到首个子请求要求安全验证时不继续读取打卡详情', async () => {
+  let calls = 0;
+  await assert.rejects(
+    invoke('/vip/sign', {}, async () => {
+      calls++;
+      return { status: 200, body: { code: 200, data: { code: -460 } } };
+    }),
+    /安全验证/,
+  );
+  assert.equal(calls, 1);
+});
+
 test('上游复合模块的首个子请求触发限流后，不继续后面的请求', async () => {
   const { RateLimitError } = require('../lib/task-runtime');
-  for (const failed of [{ status: 200, body: { code: 429 } }, { status: 429 }]) {
+  for (const failed of [
+    { status: 200, body: { code: 429 } },
+    { status: 429 },
+    { status: 200, body: { code: 200, data: { code: '429' } } },
+  ]) {
     let requests = 0;
     await assert.rejects(
       invoke('/vip/sign', {}, async () => {

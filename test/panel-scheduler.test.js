@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { createStore, scheduleUpdate, nextRun } = require('../lib/panel/store');
-const { createController } = require('../lib/panel/controller');
+const { createController, publicStage } = require('../lib/panel/controller');
 const { DatabaseSync } = require('node:sqlite');
 const { RateLimitError, StateError } = require('../lib/task-runtime');
 
@@ -141,6 +141,30 @@ test('不同位置分别编辑计划，同一时间串行调度，重启不重�
   assert.equal(data.store.recent()[0].accountId, 'account1');
 });
 
+test('单类领奖计划重启后各自只使用所选账号，不需要播放搭档，跳过后当天不重试', async (context) => {
+  const runs = [];
+  const data = fixture(
+    context,
+    async ({ profile, selected }) => {
+      runs.push([profile, selected.map((entry) => entry.slot)]);
+      return { status: 'skipped', message: '无需领取' };
+    },
+    ['account4', 'account6'],
+  );
+  data.controller.configure({ ...daily, accountId: 'account4', profile: 'cloudbean' });
+  data.controller.configure({ ...daily, accountId: 'account6', profile: 'yunbei', time: '08:45' });
+  data.set('2026-12-06T00:45:00Z');
+  for (let tick = 0; tick < 3; tick++) {
+    data.restart();
+    data.controller.tick();
+    await data.controller.wait();
+  }
+  assert.deepEqual(runs, [
+    ['cloudbean', ['account4']],
+    ['yunbei', ['account6']],
+  ]);
+});
+
 test('同一个账号的普通签到、音乐人计划独立保存和调度，各自每日只启动一次', async (context) => {
   const runs = [];
   const accountId = 'account4';
@@ -214,6 +238,23 @@ test('限制频率停止整个批次，重启仍暂停当天的自动调度，�
   data.controller.tick();
   await data.controller.wait();
   assert.equal(data.store.recent()[0].accountId, 'account1');
+});
+
+test('安全验证停止当前批次，不把后续账号标记为已执行或错误标记为限流', async (context) => {
+  const { VerificationError } = require('../lib/task-runtime');
+  const accountIds = ['account1', 'account4'];
+  const data = fixture(
+    context,
+    async () => {
+      throw new VerificationError();
+    },
+    accountIds,
+  );
+  data.controller.start({ mode: 'run', profile: 'signin', accountIds });
+  await data.controller.wait();
+  assert.equal(data.store.recent().length, 1);
+  assert.match(data.store.recent()[0].message, /安全验证.*未启动/);
+  assert.equal(data.controller.plan().error, '');
 });
 
 test('业务账本无法写入时停止整个批次，不向下一个账号继续提交', async (context) => {
@@ -396,6 +437,35 @@ test('重启将未完成的运行标为中断，保留当日调度占位，不�
   data.controller.tick();
   assert.equal(data.store.detail(id).status, 'interrupted');
   assert.equal(data.store.recent().length, 1);
+});
+
+test('超长奖励列表优先保留异常和待确认项，客户端总数与未结回执仅公开计数', () => {
+  const items = Array.from({ length: 101 }, (_, index) => ({
+    label: '活动 ' + index,
+    status: 'skipped',
+    clientTask: true,
+  }));
+  items.push({ label: '待核实', status: 'pending' }, { label: '请求异常', status: 'failed' });
+  const stage = publicStage({
+    status: 'failed',
+    message: '请核实',
+    details: {
+      items,
+      clientTasks: 101,
+      unsettledClaims: [
+        { status: 'uncertain', id: 987654 },
+        { status: 'accepted', id: 123456 },
+      ],
+    },
+  });
+  assert.equal(stage.items.length, 100);
+  assert.deepEqual(
+    stage.items.slice(0, 2).map((item) => item.status),
+    ['failed', 'pending'],
+  );
+  assert.equal(stage.items.filter((item) => item.clientTask).length, 98);
+  assert.deepEqual(stage.counters, { clientTasks: 101, omitted: 3, unsettled: 2, uncertain: 1 });
+  assert.doesNotMatch(JSON.stringify(stage), /987654|123456/);
 });
 
 test('明细仅收录可展示字段，任务异常和敏感内容不进入运行历史', async (context) => {

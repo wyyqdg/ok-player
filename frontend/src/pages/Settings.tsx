@@ -33,11 +33,19 @@ export function Settings({ data }: PanelProps) {
             <b>{fullTime(data.now)}</b>
           </div>
           <div>
-            <span>接口版本</span>
+            <span>接口调用方式</span>
+            <b>
+              {{ builtin: '内置模块', external: '外接服务', custom: '自定义适配器' }[
+                data.apiMode
+              ] ?? '未知'}
+            </b>
+          </div>
+          <div>
+            <span>内置接口版本</span>
             <b>{data.apiVersion}</b>
           </div>
           <div>
-            <span>可用接口</span>
+            <span>已收录接口</span>
             <b>
               {data.routeCount} 项 · 上游 {data.upstreamCount} 项
             </b>
@@ -47,6 +55,11 @@ export function Settings({ data }: PanelProps) {
             <b>{data.supportsPlayback ? '当前平台支持' : '当前平台不支持'}</b>
           </div>
         </div>
+        <p className="hint">
+          数量和版本来自内置接口目录，不代表每个接口都已验证可用。
+          {data.apiMode === 'external' &&
+            '当前请求发往 PROJECT_API_URL 指定的服务，请单独核对其版本。'}
+        </p>
         <p className="hint">
           Windows 可用于签到、任务和本地网页预览；完整后台播放依赖 Linux 进程与信号能力。
         </p>

@@ -738,7 +738,7 @@ test('默认状态目录遵循ROOT_DIR且虚拟缺失读取隔离真实账本', 
   const read = fs.readFileSync;
   const observed = [];
   const expected = ['a3-daily-count.json', 'a3-played-songs.json'].map((name) =>
-    path.join(ROOT, '.monkeycode', name),
+    path.join(ROOT, 'cli-data', name),
   );
   t.mock.method(fs, 'readFileSync', (file, ...args) => {
     if (expected.includes(file)) {
@@ -978,7 +978,7 @@ for (const name of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execF
 const read = fs.readFileSync;
 fs.readFileSync = function(file, ...args) {
   if (typeof file === 'string' && (path.basename(file) === 'accounts.js' || path.basename(file).startsWith('.env') ||
-      file.startsWith(${JSON.stringify(path.join(ROOT, '.monkeycode') + path.sep)}))) blocked();
+      file.startsWith(${JSON.stringify(path.join(ROOT, 'cli-data') + path.sep)}))) blocked();
   return read.call(fs, file, ...args);
 };
 const load = Module._load;
@@ -1024,7 +1024,7 @@ function cliFixture(entry, scenario, execute = spawnSync, identityResponse) {
   const preload = path.join(directory, 'offline-preload.cjs');
   const source = `${guardsSource()}
 const runtime = require(${JSON.stringify(path.join(ROOT, 'lib/task-runtime.js'))});
-runtime.ROOT_DIR = ${JSON.stringify(directory)};
+assert.equal(runtime.cliStateDir(), ${JSON.stringify(directory)});
 const directoryRead = fs.readdirSync;
 fs.readdirSync = (directory, ...args) => directory === '/proc' ? [] : directoryRead.call(fs, directory, ...args);
 const accounts = ${JSON.stringify(Object.values(ACCOUNTS))};
@@ -1089,7 +1089,7 @@ runtime.createApi = (options) => createApi({ ...options, baseUrl: 'https://offli
     cwd: directory,
     encoding: 'utf8',
     timeout: 4000,
-    env: { TZ: 'UTC' },
+    env: { TZ: 'UTC', PROJECT_STATE_DIR: directory },
   });
 }
 

@@ -1,14 +1,13 @@
 'use strict';
 
 const runtime = require('./lib/task-runtime');
-const path = require('node:path');
 const { runTogether } = require('./lib/together-playback');
 const { checkPlayback, verifyPlaybackAccounts } = require('./lib/playback-checks');
 
 module.exports = { checkPlayback };
 
 if (require.main === module) {
-  const stateDir = process.env.PROJECT_STATE_DIR || path.join(runtime.ROOT_DIR, '.monkeycode');
+  const stateDir = runtime.cliStateDir();
   const args = process.argv.slice(2).filter((arg) => arg !== '--lock-held');
   runtime.runCli(
     async ({ signal }) => {

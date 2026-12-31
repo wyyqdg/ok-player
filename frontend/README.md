@@ -18,4 +18,4 @@ React 19 + TypeScript + Vite。生产由根服务直接提供 `frontend/dist` �
 - 二维码按服务端剩余时间倒计时，到期或离开页面时撤销票据、移除图片并停止轮询；返回页面后需手动重新获取，不展示已撤销的旧二维码。不用浏览器时钟推算绝对到期时间。
 - 根目录 `npm run check:web` 执行 oxlint、离线 DOM 交互测试、TypeScript 检查及生产构建。开发服务器不是部署入口。
 
-全仓离线门禁为根目录 `npm run check:portable`；部署、升级和备份恢复见[运维手册](../.monkeycode/docs/模块/部署运维.md)。不要使用生产账号执行前端或后端测试。
+全仓离线门禁为根目录 `npm run check:portable`；部署、升级和备份恢复见[运维手册](../docs/模块/部署运维.md)。不要使用生产账号执行前端或后端测试。

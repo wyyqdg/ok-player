@@ -6,7 +6,7 @@ const { runDaily } = require('./lib/daily');
 const { snapshotStatus, savedState } = require('./lib/daily/state');
 
 if (require.main === module) {
-  const stateDir = process.env.PROJECT_STATE_DIR || path.join(__dirname, '.monkeycode');
+  const stateDir = runtime.cliStateDir();
   const args = process.argv.slice(2).filter((arg) => arg !== '--lock-held');
   const profiles = args.filter((arg) => arg.startsWith('--profile='));
   const profile = profiles.length ? profiles[0].slice(10) : 'full';

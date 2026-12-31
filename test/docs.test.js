@@ -20,7 +20,7 @@ function markdown(directory) {
 const files = [
   path.join(root, 'README.md'),
   path.join(root, 'frontend/README.md'),
-  ...markdown(path.join(root, '.monkeycode/docs')),
+  ...markdown(path.join(root, 'docs')),
 ];
 
 test('公开文档的相对链接均指向仓库内存在的文件', () => {

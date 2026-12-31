@@ -2,12 +2,12 @@
 
 | 阅读目标                           | 文件                                     |
 | ---------------------------------- | ---------------------------------------- |
-| 部署、首次登录、定时与备份         | 根目录 [README.md](../../README.md)      |
+| 部署、首次登录、定时与备份         | 根目录 [README.md](../README.md)         |
 | 原生与 Docker 部署、迁移、备份恢复 | [部署运维.md](模块/部署运维.md)          |
 | 运行结构和数据流                   | [ARCHITECTURE.md](ARCHITECTURE.md)       |
 | 管理接口、任务端点和 CLI 参数      | [INTERFACES.md](INTERFACES.md)           |
 | 开发依赖、测试、故障排查           | [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) |
-| 页面入口与开发代理                 | [README.md](../../frontend/README.md)    |
+| 页面入口与开发代理                 | [README.md](../frontend/README.md)       |
 | 签到范围、顺序、跨日和中断         | [每日总控.md](模块/每日总控.md)          |
 | 只读检查和独立播放的区别           | [播放核验.md](模块/播放核验.md)          |
 | Compose、开发监督器与 API 同步     | [服务同步.md](模块/服务同步.md)          |

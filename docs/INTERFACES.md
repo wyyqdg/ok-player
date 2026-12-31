@@ -112,7 +112,7 @@
 - `node listen-loop.js --check`、`node acct3-listen-0822.js --check`、`node a3-random-play.js --check` 分别只核验一起听、私人 FM 和随机历史。省略 `--check` 将实际执行，独立入口不代替总控的依赖编排。
 - `PROJECT_STATE_DIR` 指定状态目录，`PROJECT_ACCOUNTS_FILE` 指定 CLI 账号文件。`DAILY_SETTLE_ATTEMPTS` 与 `DAILY_SETTLE_INTERVAL_MS` 默认分别为 6 和 25000，范围分别为 0–30 和 0–300000；`DAILY_STOP_AFTER_MINUTES` 只用于旧完整总控 CLI，并非面板计划开关。
 - 业务 CLI 退出码：0 完成或跳过，2 待完成，1 失败，75 外层锁冲突，130 / 143 收到取消信号。服务监督脚本的锁冲突为 1。
-- `bash start.sh` / `bash stop.sh` 管理 Compose。旧开发启动、同步与 watcher 见 `.monkeycode/docs/模块/服务同步.md`。
+- `bash start.sh` / `bash stop.sh` 管理 Compose。旧开发启动、同步与 watcher 见 `docs/模块/服务同步.md`。
 
 ## 更新 API
 

@@ -6,6 +6,18 @@ const path = require('node:path');
 const http = require('node:http');
 const runtime = require('../lib/task-runtime');
 
+test('CLI 默认账本与面板隔离，并允许显式指定原账本路径', (context) => {
+  const previous = process.env.PROJECT_STATE_DIR;
+  context.after(() => {
+    if (previous === undefined) delete process.env.PROJECT_STATE_DIR;
+    else process.env.PROJECT_STATE_DIR = previous;
+  });
+  delete process.env.PROJECT_STATE_DIR;
+  assert.equal(runtime.cliStateDir(), path.resolve(__dirname, '..', 'cli-data'));
+  process.env.PROJECT_STATE_DIR = path.join(os.tmpdir(), 'alternate-cli');
+  assert.equal(runtime.cliStateDir(), process.env.PROJECT_STATE_DIR);
+});
+
 test('北京时间在UTC16点跨日', () => {
   assert.equal(runtime.getCnDate(new Date('2026-11-14T15:59:59.999Z')), '2026-11-14');
   assert.equal(runtime.getCnDate(new Date('2026-11-14T16:00:00.000Z')), '2026-11-15');

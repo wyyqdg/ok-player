@@ -3,12 +3,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
+const { cliStateDir } = require('../lib/task-runtime');
 
 const minutes = Number(process.argv[2] || 15);
 if (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 24 * 60)
   throw new Error('停止等待分钟数需在1至1440之间');
 
-const stateDir = process.env.PROJECT_STATE_DIR || path.join(__dirname, '..', '.monkeycode');
+const stateDir = cliStateDir();
 const stateFile = path.join(stateDir, 'daily-state.json');
 const recordFile = path.join(stateDir, 'auto-stop.json');
 const logFile = '/tmp/opencode/stop-after-daily.log';

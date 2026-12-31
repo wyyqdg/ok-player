@@ -66,3 +66,37 @@ for (const limitedAt of ['/user/account', '/yunbei/tasks']) {
     );
   });
 }
+
+test('后台独立播放把所选 A6 显式交给通用核心，不使用 A3 登录信息', async (context) => {
+  const readdir = fs.readdirSync;
+  context.mock.method(fs, 'readdirSync', (directory, ...args) =>
+    directory === '/proc' ? [] : readdir.call(fs, directory, ...args),
+  );
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'selected-worker-'));
+  context.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
+  const calls = [];
+  const logs = [];
+  context.mock.method(runtime, 'loadAccounts', () => [
+    { id: 'account3', userId: 303, cookie: 'unselected-fixture' },
+    { id: 'account6', userId: 606, cookie: 'selected-fixture' },
+  ]);
+  context.mock.method(runtime, 'createApi', () => async (endpoint, parameters) => {
+    calls.push(endpoint);
+    assert.equal(parameters.cookie, 'selected-fixture');
+    if (endpoint === '/user/account') return { code: 200, profile: { userId: 606 } };
+    assert.equal(endpoint, '/yunbei/tasks');
+    return { code: 429 };
+  });
+  await supervise('a3', {
+    signal: AbortSignal.timeout(2000),
+    stateDir,
+    slots: ['account6'],
+    log: (message) => logs.push(message),
+  });
+  assert.deepEqual(calls, ['/user/account', '/yunbei/tasks']);
+  const report = logs.find((message) => message.startsWith('[private-fm] '));
+  assert.deepEqual(JSON.parse(report.slice('[private-fm] '.length)).details.accounts, {
+    account6: 606,
+  });
+  assert.ok(logs.every((message) => !message.includes('fixture')));
+});

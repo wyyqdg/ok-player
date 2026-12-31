@@ -21,8 +21,8 @@ const ACCOUNTS = Object.freeze({
 });
 const ENTRIES = [
   ['listen-loop.js', 'together'],
-  ['acct3-listen-0822.js', 'private-fm'],
-  ['a3-random-play.js', 'random'],
+  ['playback-ctl.js', 'private-fm'],
+  ['playback-ctl.js', 'random'],
 ];
 const readdir = fs.readdirSync;
 
@@ -905,44 +905,59 @@ test('无效观察时钟失败且隔离时钟异常内容', async () => {
   }
 });
 
-test('旧进程预检仅读取两个参数，提示PID且全程禁止杀进程', async (t) => {
-  const pid = process.pid + 1000000;
-  const cmdline = Buffer.from('node\0/workspace/listen-loop.js\0SERVER_ONLY_SECRET\0');
-  const limit = cmdline.indexOf(0, cmdline.indexOf(0) + 1) + 1;
-  let offset = 0;
-  let closed = false;
-  t.mock.method(fs, 'readdirSync', () => [String(pid), String(process.pid), 'self']);
-  t.mock.method(fs, 'readlinkSync', (file) => {
-    assert.equal(file, `/proc/${pid}/exe`);
-    return '/usr/bin/node';
+for (const [entry, mode] of [
+  ['listen-loop.js', 'together'],
+  ['playback-ctl.js', 'private-fm'],
+  ['acct3-listen-0822.js', 'private-fm'],
+  ['a3-random-play.js', 'random'],
+]) {
+  test(entry + ' 进程预检仅读取两个参数，提示PID且全程禁止杀进程', async (t) => {
+    const pid = process.pid + 1000000;
+    const cmdline = Buffer.from(
+      'node' +
+        String.fromCharCode(0) +
+        '/workspace/' +
+        entry +
+        String.fromCharCode(0) +
+        'SERVER_ONLY_SECRET' +
+        String.fromCharCode(0),
+    );
+    const limit = cmdline.indexOf(0, cmdline.indexOf(0) + 1) + 1;
+    let offset = 0;
+    let closed = false;
+    t.mock.method(fs, 'readdirSync', () => [String(pid), String(process.pid), 'self']);
+    t.mock.method(fs, 'readlinkSync', (file) => {
+      assert.equal(file, `/proc/${pid}/exe`);
+      return '/usr/bin/node';
+    });
+    t.mock.method(fs, 'openSync', (file, flags) => {
+      assert.equal(file, `/proc/${pid}/cmdline`);
+      assert.equal(flags, 'r');
+      return 777;
+    });
+    t.mock.method(fs, 'readSync', (fd, buffer) => {
+      assert.equal(fd, 777);
+      assert.ok(offset < limit, '进程预检应在脚本名之后停止读取');
+      buffer[0] = cmdline[offset++];
+      return 1;
+    });
+    t.mock.method(fs, 'closeSync', (fd) => {
+      assert.equal(fd, 777);
+      closed = true;
+    });
+    t.mock.method(process, 'kill', blocked);
+    const api = stubApi();
+    const outcome = await checkPlayback(mode, options(api));
+    assert.equal(outcome.status, 'pending');
+    assert.deepEqual(outcome.details.existingProcesses, [{ pid, entry }]);
+    assert.match(outcome.message, new RegExp(`PID=${pid}`));
+    assert.match(outcome.message, /按 PID 停止/);
+    assert.equal(offset, limit);
+    assert.equal(closed, true);
+    assert.equal(api.calls.length, 0);
+    assertSafe(outcome);
   });
-  t.mock.method(fs, 'openSync', (file, flags) => {
-    assert.equal(file, `/proc/${pid}/cmdline`);
-    assert.equal(flags, 'r');
-    return 777;
-  });
-  t.mock.method(fs, 'readSync', (fd, buffer) => {
-    assert.equal(fd, 777);
-    assert.ok(offset < limit, '进程预检应在脚本名之后停止读取');
-    buffer[0] = cmdline[offset++];
-    return 1;
-  });
-  t.mock.method(fs, 'closeSync', (fd) => {
-    assert.equal(fd, 777);
-    closed = true;
-  });
-  t.mock.method(process, 'kill', blocked);
-  const api = stubApi();
-  const outcome = await checkPlayback('together', options(api));
-  assert.equal(outcome.status, 'pending');
-  assert.deepEqual(outcome.details.existingProcesses, [{ pid, entry: 'listen-loop.js' }]);
-  assert.match(outcome.message, new RegExp(`PID=${pid}`));
-  assert.match(outcome.message, /按 PID 停止/);
-  assert.equal(offset, limit);
-  assert.equal(closed, true);
-  assert.equal(api.calls.length, 0);
-  assertSafe(outcome);
-});
+}
 
 test('进程预检读取异常明确失败并隔离原始错误', async (t) => {
   t.mock.method(fs, 'readdirSync', () => {
@@ -997,7 +1012,7 @@ process.once('beforeExit', () => {
 `;
 }
 
-test('三个入口import无账号读取、网络、服务器、定时器及子进程', () => {
+test('播放入口import无账号读取、网络、服务器、定时器及子进程', () => {
   const source = `${guardsSource()}
 const runtime = require(${JSON.stringify(path.join(ROOT, 'lib/task-runtime.js'))});
 runtime.loadAccounts = blocked;
@@ -1019,7 +1034,7 @@ for (const file of ${JSON.stringify(ENTRIES.map(([name]) => path.join(ROOT, name
   assert.match(child.stderr, /OFFLINE_CLEAN_EXIT/);
 });
 
-function cliFixture(entry, scenario, execute = spawnSync, identityResponse) {
+function cliFixture(entry, scenario, execute = spawnSync, identityResponse, mode) {
   const directory = temporaryState();
   const preload = path.join(directory, 'offline-preload.cjs');
   const source = `${guardsSource()}
@@ -1085,15 +1100,20 @@ runtime.createApi = (options) => createApi({ ...options, baseUrl: 'https://offli
 } });
 `;
   fs.writeFileSync(preload, source, { mode: 0o600 });
-  return execute(process.execPath, ['--require', preload, path.join(ROOT, entry), '--check'], {
-    cwd: directory,
-    encoding: 'utf8',
-    timeout: 4000,
-    env: { TZ: 'UTC', PROJECT_STATE_DIR: directory },
-  });
+  const args = entry === 'playback-ctl.js' ? ['--account=account3', '--mode=' + mode] : [];
+  return execute(
+    process.execPath,
+    ['--require', preload, path.join(ROOT, entry), ...args, '--check'],
+    {
+      cwd: directory,
+      encoding: 'utf8',
+      timeout: 4000,
+      env: { TZ: 'UTC', PROJECT_STATE_DIR: directory },
+    },
+  );
 }
 
-test('三个实际CLI离线退出2或1并自然清理，FM明确完成退出0', async (t) => {
+test('播放入口各模式离线退出2或1并自然清理，FM明确完成退出0', async (t) => {
   for (const [entry, mode] of ENTRIES) {
     for (const [scenario, exit] of [
       ['pending', 2],
@@ -1101,7 +1121,7 @@ test('三个实际CLI离线退出2或1并自然清理，FM明确完成退出0', 
       ...(mode === 'private-fm' ? [['completed', 0]] : []),
     ]) {
       await t.test(`${entry} ${scenario}`, () => {
-        const child = cliFixture(entry, scenario);
+        const child = cliFixture(entry, scenario, spawnSync, undefined, mode);
         assert.equal(child.error, undefined);
         assert.equal(child.status, exit, child.stderr);
         assert.match(child.stderr, /OFFLINE_CLEAN_EXIT/);
@@ -1112,7 +1132,7 @@ test('三个实际CLI离线退出2或1并自然清理，FM明确完成退出0', 
       });
     }
     await t.test(`${entry} 身份不一致退出1`, () => {
-      const child = cliFixture(entry, 'identity-mismatch');
+      const child = cliFixture(entry, 'identity-mismatch', spawnSync, undefined, mode);
       assert.equal(child.error, undefined);
       assert.equal(child.status, 1, child.stderr);
       assert.match(child.stderr, /身份与配置 userId 不一致/);
@@ -1122,7 +1142,7 @@ test('三个实际CLI离线退出2或1并自然清理，FM明确完成退出0', 
 });
 
 test('普通CLI分派执行器、隔离账号并设置脚本锁，未知参数提前失败', async (t) => {
-  for (const [entry, mode] of ENTRIES) {
+  for (const [entry, mode] of ENTRIES.filter(([, mode]) => mode === 'together')) {
     for (const args of [[], ['--unknown'], ['--check', '--unknown'], ['--check', '--check']]) {
       await t.test(`${entry} ${JSON.stringify(args)}`, () => {
         const source = `${guardsSource()}
@@ -1146,10 +1166,6 @@ const run = async (options) => {
   return runtime.result('completed', 'injected-execution');
 };
 require(${JSON.stringify(path.join(ROOT, 'lib/together-playback.js'))}).runTogether = run;
-require(${JSON.stringify(path.join(ROOT, 'lib/a3-playback.js'))}).runA3 = (actual, options) => {
-  assert.equal(actual, mode);
-  return run(options);
-};
 runtime.runCli = async (callback, options) => {
   assert.equal(options.lockName, args.includes('--check') ? undefined : ${JSON.stringify(path.basename(entry, '.js'))});
   const operation = callback({ signal: new AbortController().signal });
@@ -1177,7 +1193,7 @@ Module._load(${JSON.stringify(path.join(ROOT, entry))}, null, true);
   }
 });
 
-test('三个CLI对伪成功及畸形身份响应均在状态查询前退出1', async (t) => {
+test('播放入口各模式对伪成功及畸形身份响应均在状态查询前退出1', async (t) => {
   for (const [entry, mode] of ENTRIES) {
     const uid = mode === 'together' ? 101 : 303;
     for (const [name, fields] of [
@@ -1194,7 +1210,7 @@ test('三个CLI对伪成功及畸形身份响应均在状态查询前退出1', a
     ]) {
       await t.test(`${entry} ${name}`, () => {
         const response = { profile: { userId: uid }, ...fields };
-        const child = cliFixture(entry, 'completed', spawnSync, response);
+        const child = cliFixture(entry, 'completed', spawnSync, response, mode);
         assert.equal(child.error, undefined);
         assert.equal(child.status, 1, child.stderr);
         assert.equal(child.stdout.trim(), '', '身份核验失败应在状态查询前停止');
@@ -1207,14 +1223,14 @@ test('三个CLI对伪成功及畸形身份响应均在状态查询前退出1', a
   }
 });
 
-test('三个CLI在注入请求中收到SIGINT或SIGTERM均自然取消和清理', async (t) => {
-  for (const [entry] of ENTRIES) {
+test('播放入口各模式在注入请求中收到SIGINT或SIGTERM均自然取消和清理', async (t) => {
+  for (const [entry, mode] of ENTRIES) {
     for (const [signal, exit] of [
       ['SIGINT', 130],
       ['SIGTERM', 143],
     ]) {
       await t.test(`${entry} ${signal}`, async () => {
-        const child = cliFixture(entry, 'cancel', spawn);
+        const child = cliFixture(entry, 'cancel', spawn, undefined, mode);
         let stdout = '';
         let stderr = '';
         let cancelled = false;

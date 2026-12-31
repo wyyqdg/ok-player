@@ -261,7 +261,7 @@ test('签到和只读核验所用上游路径都存在', () => {
     'lib/panel/bindings.js',
     'lib/panel/tasks.js',
     'lib/playback-checks.js',
-    'lib/a3-playback.js',
+    'lib/solo-playback.js',
     'lib/together-playback.js',
   ];
   const daily = path.resolve(__dirname, '../lib/daily');

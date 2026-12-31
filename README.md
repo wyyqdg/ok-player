@@ -215,6 +215,21 @@ Linux 需要 `util-linux` 的 `flock`；后台播放还需要 `/proc` 与可执�
 
 **旧版 CLI 升级前**：先停掉脚本和后台播放并备份旧状态目录。若原来用了默认路径，把原有的 CLI 账本、签到标记、回执和快照移入空的 `cli-data/`，或设置 `PROJECT_STATE_DIR` 指向原目录。不要合并两个非空目录，不迁移 PID 或锁文件。先用 `node daily-ctl.js --status` 核对记录再恢复执行，避免重复提交。仅使用网页面板、Docker 卷或原生服务 `data/` 的用户无需迁移。
 
-Linux 上保留 `node daily-ctl.js --status`、`node daily-ctl.js --profile=signin --check` 等旧入口。CLI 仍按固定 A1/A2/A3 分工，默认状态目录为 `cli-data/`，不自动加载 `.env`。它不读取面板中的多账号选择和计划，`--status` 也不会聚合各账号的快照。不要同时用 CLI 和面板调度同一批账号，以免使用不同账本重复提交。
+独立播放使用 `playback-ctl.js`，必须显式指定账号和模式，支持任意已配置的位置，例如 A1、A6。默认只读核验，只有添加 `--run` 才执行。原固定 A3 的两个播放入口已移除，播放核心统一为 `lib/solo-playback.js`，直接接收所选账号。
+
+```bash
+node playback-ctl.js --account=account6 --mode=private-fm --check
+node playback-ctl.js --account=account1 --mode=random --check
+```
+
+`--mode` 支持 `private-fm` 和 `random`。CLI 默认从根目录 `accounts.js` 读取账号，使用 `cli-data/` 保存状态，不自动加载 `.env`。要读取已有面板账号和同一份账本，先停止对应任务及后台播放，再显式指定相同的数据目录与账号文件：
+
+```bash
+PROJECT_STATE_DIR=data PROJECT_ACCOUNTS_FILE=data/accounts.json node playback-ctl.js --account=account6 --mode=private-fm --check
+```
+
+播放账本按网易云身份隔离到 `profiles/<uid>/`；旧根快照确认属于当前身份时继续使用原账本，保留当天预算和已播歌曲。随机模式发现旧账本却无法核对身份时会停止，需先人工核对迁移。旧账本及锁文件中的 `a3` 名称仅用于升级兼容，不决定播放账号。
+
+Linux 上仍保留 `node daily-ctl.js --status`、`node daily-ctl.js --profile=signin --check` 等旧总控入口。**旧总控及 `listen-loop.js` 仍按固定 A1/A2/A3 角色分工**，不读取面板中的多账号选择和计划，`--status` 也不会聚合各账号的快照。日常多账号管理和定时任务请使用网页面板。不要同时用 CLI 和面板调度同一批账号，以免使用不同账本重复提交。
 
 无 `--check` 或 `--status` 的总控默认执行 **full**，会产生真实业务操作；旧 CLI 的广告操作与面板不同。源码结构、接口边界、测试和上游更新步骤见[文档索引](docs/INDEX.md)。

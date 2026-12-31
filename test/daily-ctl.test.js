@@ -683,8 +683,10 @@ require(${JSON.stringify(path.resolve(__dirname, '../lib/together-playback'))}).
     await options.api('/user/record', { cookie: options.accounts.account1.cookie });
   return runtime.result('completed', 'fixture');
 };
-require(${JSON.stringify(path.resolve(__dirname, '../lib/a3-playback'))}).runA3 = async (mode, options) => {
+require(${JSON.stringify(path.resolve(__dirname, '../lib/solo-playback'))}).runSolo = async (mode, options) => {
   assert.deepEqual(Object.keys(options.accounts), ['account3']);
+  assert.equal(options.account.userId, options.accounts.account3.userId);
+  assert.equal(options.account.cookie, options.accounts.account3.cookie);
   console.log('INJECTED_A3_' + mode);
   return runtime.result('pending', 'fixture');
 };

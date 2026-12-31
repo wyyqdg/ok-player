@@ -15,8 +15,7 @@ export default [
     files: [
       'daily-ctl.js',
       'listen-loop.js',
-      'acct3-listen-0822.js',
-      'a3-random-play.js',
+      'playback-ctl.js',
       'lib/**/*.{js,cjs}',
       'test/**/*.js',
       'scripts/**/*.cjs',

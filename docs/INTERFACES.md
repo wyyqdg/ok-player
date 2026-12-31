@@ -109,7 +109,9 @@
 ## 命令行与服务
 
 - `node daily-ctl.js [--profile=signin|basic|musician|cloudbean|yunbei|growth|rewards|full] [--check | --status | --help]`：默认完整执行。`--status` 不访问平台，仅解释最近快照；`--check` 查询平台但不写业务状态。使用同一 Linux 文件锁，帮助和状态查询也可能创建锁文件。
-- `node listen-loop.js --check`、`node acct3-listen-0822.js --check`、`node a3-random-play.js --check` 分别只核验一起听、私人 FM 和随机历史。省略 `--check` 将实际执行，独立入口不代替总控的依赖编排。
+- `node playback-ctl.js --account=account6 --mode=private-fm --check` 核验所选账号的私人 FM，`--mode=random` 核验该账号的历史和预算。账号与模式均必填；默认只读，`--check` 与 `--run` 互斥，只有 `--run` 才实际执行。独立入口不代替总控的依赖编排，单独随机模式不会补做 FM 前置步骤。
+- `node listen-loop.js --check` 仍核验固定 A1/A2 的一起听，省略 `--check` 将实际执行。旧总控也保留固定角色兼容；面板和新独立播放入口可选择其他已绑定位置。
+- `lib/solo-playback.js` 的 `runSolo(mode, { account, ...options })` 显式接收已核验账号。新独立播放 CLI 与面板共用按 UID 选择账本的规则：旧根快照的主账号 UID 一致时复用根账本，否则使用 `profiles/<uid>/`；存在归属不明的旧根播放账本时，随机 CLI 拒绝自动创建空账本。保留旧 `a3-*.json`、`a3-playback.lock` 和 worker `kind: a3` 以识别旧进程、预算及锁，这些兼容名称不限制所选账号。
 - `PROJECT_STATE_DIR` 指定状态目录，`PROJECT_ACCOUNTS_FILE` 指定 CLI 账号文件。`DAILY_SETTLE_ATTEMPTS` 与 `DAILY_SETTLE_INTERVAL_MS` 默认分别为 6 和 25000，范围分别为 0–30 和 0–300000；`DAILY_STOP_AFTER_MINUTES` 只用于旧完整总控 CLI，并非面板计划开关。
 - 业务 CLI 退出码：0 完成或跳过，2 待完成，1 失败，75 外层锁冲突，130 / 143 收到取消信号。服务监督脚本的锁冲突为 1。
 - `bash start.sh` / `bash stop.sh` 管理 Compose。旧开发启动、同步与 watcher 见 `docs/模块/服务同步.md`。

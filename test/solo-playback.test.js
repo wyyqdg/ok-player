@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { runA3 } = require('../lib/a3-playback');
+const { runSolo } = require('../lib/solo-playback');
 
 const DATE = '2026-08-22';
 const instant = () => new Date('2026-08-22T04:00:00Z');
@@ -21,7 +21,7 @@ function fixture(t, options = {}) {
   t.mock.method(fs, 'readdirSync', (directory, ...args) =>
     directory === '/proc' ? [] : readDirectory.call(fs, directory, ...args),
   );
-  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'a3-playback-test-'));
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'solo-playback-test-'));
   t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
   const calls = [];
   const events = [];
@@ -37,7 +37,7 @@ function fixture(t, options = {}) {
   const api = async (endpoint, parameters) => {
     calls.push({ endpoint, ...parameters });
     events.push(endpoint);
-    assert.equal(parameters.cookie, 'only-a3');
+    assert.equal(parameters.cookie, 'only-selected-account');
     assert.ok(
       ['/radio/fm/personal', '/song/url', '/scrobble/v1', '/yunbei/tasks'].includes(endpoint),
     );
@@ -56,21 +56,9 @@ function fixture(t, options = {}) {
     return { code: 200, data: 'scrobble_v1 上报成功' };
   };
   const run = (mode = 'random', overrides = {}) =>
-    runA3(mode, {
+    runSolo(mode, {
       api,
-      accounts: {
-        account1: {
-          get cookie() {
-            throw new Error('A1 accessed');
-          },
-        },
-        account2: {
-          get cookie() {
-            throw new Error('A2 accessed');
-          },
-        },
-        account3: { userId: 33, cookie: 'only-a3' },
-      },
+      account: { id: 'account6', userId: 66, cookie: 'only-selected-account' },
       stateDir,
       now: instant,
       playMedia: async (parameters) => {
@@ -127,11 +115,11 @@ test('private FM sequential real media precedes scrobble with exact measured sec
       sourceid: id,
       source: 'personal_fm',
       time: 17.25,
-      cookie: 'only-a3',
+      cookie: 'only-selected-account',
     })),
   );
   assert.equal(result.details.seconds, 34.5);
-  assert.ok(!JSON.stringify(result).includes('only-a3'));
+  assert.ok(!JSON.stringify(result).includes('only-selected-account'));
 });
 
 test('private FM never substitutes locally accumulated seconds for confirmation and caps at 40', async (t) => {
@@ -337,11 +325,34 @@ test('concurrent random runs cannot share daily budget', async (t) => {
   assert.equal((await first).status, 'completed');
 });
 
-test('bad mode or missing A3 fails before API work', async (t) => {
+test('bad mode or missing selected account fails before API work', async (t) => {
   const f = fixture(t);
   assert.equal((await f.run('together')).status, 'failed');
-  assert.equal((await f.run('random', { accounts: {} })).status, 'failed');
+  assert.equal((await f.run('random', { account: undefined })).status, 'failed');
   assert.equal(f.calls.length, 0);
+});
+
+test('显式选择的账号独立执行，缺失或无效时不回退到旧账号角色', async (context) => {
+  const scenario = fixture(context, {
+    respond: (endpoint) => (endpoint === '/yunbei/tasks' ? progress(1800) : undefined),
+  });
+  const unrelated = new Proxy(
+    {},
+    {
+      get() {
+        throw new Error('Unselected account accessed');
+      },
+    },
+  );
+  const outcome = await scenario.run('private-fm', { accounts: unrelated });
+  assert.equal(outcome.status, 'completed');
+  assert.deepEqual(outcome.details.accounts, { account6: 66 });
+  for (const account of [undefined, null, {}, { id: 'account0', userId: 66, cookie: 'fixture' }]) {
+    const calls = scenario.calls.length;
+    const rejected = await scenario.run('private-fm', { account, accounts: unrelated });
+    assert.equal(rejected.status, 'failed');
+    assert.equal(scenario.calls.length, calls);
+  }
 });
 
 test('backend PLV or PLD failure with code 200 never commits ledgers', async (t) => {

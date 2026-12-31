@@ -3,7 +3,7 @@
 | 阅读目标                           | 文件                                     |
 | ---------------------------------- | ---------------------------------------- |
 | 部署、首次登录、定时与备份         | 根目录 [README.md](../../README.md)      |
-| 状态检查、升级、停机备份与空卷恢复 | [部署运维.md](模块/部署运维.md)          |
+| 原生与 Docker 部署、迁移、备份恢复 | [部署运维.md](模块/部署运维.md)          |
 | 运行结构和数据流                   | [ARCHITECTURE.md](ARCHITECTURE.md)       |
 | 管理接口、任务端点和 CLI 参数      | [INTERFACES.md](INTERFACES.md)           |
 | 开发依赖、测试、故障排查           | [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) |

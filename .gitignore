@@ -23,6 +23,7 @@ accounts.local.*
 /.monkeycode/*.tmp
 /.monkeycode-tmp-files/
 /data/
+/.native/
 /.monkeycode/*.lock
 /.monkeycode/MEMORY.md
 /.monkeycode/a3-daily-count.json

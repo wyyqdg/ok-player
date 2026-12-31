@@ -8,9 +8,36 @@
 | 检查、更新、备份恢复和排障   | [部署运维手册](.monkeycode/docs/模块/部署运维.md) |
 | 代码结构、开发门禁和接口约定 | [完整文档索引](.monkeycode/docs/INDEX.md)         |
 
-常用命令：首次部署 `bash deploy.sh`；只读检查 `bash deploy.sh --status`；更新 `bash deploy.sh --update`。均在原仓库目录运行。状态检查不会拉代码、创建配置或启动服务。
+## 首次部署：二选一
 
-## 首次部署：Docker Compose
+| 方式                      | 首次部署                | 更新                             | 只读检查                         |
+| ------------------------- | ----------------------- | -------------------------------- | -------------------------------- |
+| Docker Compose            | `bash deploy.sh`        | `bash deploy.sh --update`        | `bash deploy.sh --status`        |
+| Linux 原生（无需 Docker） | `bash deploy-native.sh` | `bash deploy-native.sh --update` | `bash deploy-native.sh --status` |
+
+均在原仓库目录运行。**不要同时启动两套服务**。如果已用 Docker 并想保留原账号和计划，先按[部署运维手册](.monkeycode/docs/模块/部署运维.md)迁移数据，不要直接启动空的原生实例。
+
+### 方式一：Linux 原生 · Node.js + systemd
+
+适用于带 systemd 的 Linux 服务器，使用独立的普通用户直接 SSH 登录。安装 **Node.js 24 LTS（含 npm）**，另需 Git、curl、tar、FFmpeg、util-linux 和 systemd 用户会话。脚本按锁文件安装应用依赖，用 npm 临时调用指定版本 pnpm，无需全局安装 pnpm、Docker 或 PM2。
+
+```bash
+# Debian / Ubuntu 示例；另请通过 Node.js 官方发行渠道安装 Node.js 24 LTS
+sudo apt-get update
+sudo apt-get install -y git curl ca-certificates tar ffmpeg util-linux dbus-user-session
+node --version
+npm --version
+sudo loginctl enable-linger "$(id -un)"
+git clone https://github.com/wyyqdg/ok-player.git
+cd ok-player
+bash deploy-native.sh
+```
+
+**不要用 sudo 执行部署脚本。** 安装用户会话组件后如无法连接用户总线，请退出 SSH 后重新登录。仓库、Node 和 FFmpeg 路径使用英文、数字、点、下划线或短横线，不含空格。脚本在 `.native/` 独立构建当前 Git 提交，成功后启用当前用户的 `ok-player.service`，随系统启动，退出 SSH 不会停止。需要访问 GitHub 和 npm 仓库。
+
+在私密终端查看仓库根目录 `.env` 中的 `PANEL_SECRET` 登录。原生版仅接受 `PANEL_SECRET`、`PANEL_PORT`（默认 `8787`）、`PANEL_ORIGIN` 三项配置，固定监听 `127.0.0.1`，使用内置 API 和仓库根目录的 `data/`。修改配置后执行 `systemctl --user restart ok-player.service`。不要另开 `npm start` 或 cron。启停、日志、备份和更新见[运维手册](.monkeycode/docs/模块/部署运维.md)。
+
+### 方式二：Docker Compose
 
 在 Linux 服务器上准备 Git、Docker Engine、支持 `up --wait` 的 Docker Compose v2、OpenSSL 和 curl。镜像自带 Node.js、FFmpeg 和接口模块，不需要另起 API 服务。如果还有清理历史之前的旧仓库，请停掉旧任务、备份私有数据，**在新目录重新克隆，不要合并旧历史**。
 
@@ -24,13 +51,15 @@ bash deploy.sh
 
 部署成功后，在**自己的私密终端**查看 `.env`，复制 `PANEL_SECRET=` 后面的值登录面板。它不是网易云密码或 Cookie。已有 `.env` 时脚本保留原内容、设置权限为 `600`；请确保其中有 16–512 字符的 `PANEL_SECRET`，不要上传或提交。如果启动失败，运行 `docker compose ps` 和 `docker compose logs --tail=80 ok-player` 排查，修复后再次运行 `bash deploy.sh`。手动检查：`curl -fsS http://127.0.0.1:8787/healthz`，正常返回 `{"ok":true}`。
 
+### 两种方式如何访问
+
 默认只对服务器回环地址开放 `8787`，本机访问 `http://127.0.0.1:8787`。远程访问可在自己的电脑上建立 SSH 隧道：
 
 ```bash
 ssh -N -L 8787:127.0.0.1:8787 user@server
 ```
 
-再打开本机同一地址。使用反向代理时，终止 TLS、保留原始 Host 和 Origin，转发整个站点，不缓存 `/control`。在 `.env` 设置 `PANEL_ORIGIN=https://panel.example.com`（换成实际访问来源，含非默认端口，不带路径和末尾斜杠），重新运行 `docker compose up -d`。设置 HTTPS 来源后，管理会话使用 Secure Cookie，应通过该来源访问。建议仅向内网或 VPN 开放。
+再打开本机同一地址。使用反向代理时，终止 TLS、保留原始 Host 和 Origin，转发整个站点，不缓存 `/control`。在 `.env` 设置 `PANEL_ORIGIN=https://panel.example.com`（换成实际访问来源，含非默认端口，不带路径和末尾斜杠），原生版执行 `systemctl --user restart ok-player.service`，Docker 版执行 `docker compose up -d`。设置 HTTPS 来源后，管理会话使用 Secure Cookie，应通过该来源访问。建议仅向内网或 VPN 开放。
 
 ## 登录并开启每天自动运行
 
@@ -123,6 +152,10 @@ ssh -N -L 8787:127.0.0.1:8787 user@server
 可直接照做的离线备份、空卷恢复和失败处理见[部署运维手册](.monkeycode/docs/模块/部署运维.md)。备份和恢复都需要人工确认，不会由更新脚本自动覆盖数据。
 
 ## 停止与更新
+
+**原生版**：先关闭计划、停止任务和播放并备份 `.env` 与整个 `data/`。使用 `systemctl --user stop ok-player.service` 停止，`systemctl --user start ok-player.service` 恢复；在干净的原部署目录执行 `bash deploy-native.sh --update` 更新并启动，再用 `bash deploy-native.sh --status` 检查。更新不会自动迁移 Docker 卷。
+
+**Docker 版**：
 
 在原部署目录执行 `docker compose stop` 停止服务，`docker compose start` 恢复运行。`bash start.sh` 与 `bash stop.sh` 也可以启动和停止 Compose。更新前先停止任务并备份数据，确认主仓库和子模块没有待保存的修改。对已使用新版历史的克隆执行：
 

@@ -1571,6 +1571,8 @@ test('导航按工作台、任务、播放、自动化、系统分组，设置�
   assert.ok(view.shown('4.42.1'));
   assert.ok(view.shown('127.0.0.1:8787'));
   assert.ok(view.shown('Docker Compose'));
+  assert.ok(view.shown('Linux 原生'));
+  assert.ok(view.shown('bash deploy-native.sh --update'));
   assert.ok(view.calls.every((call) => call.method === 'GET'));
 });
 

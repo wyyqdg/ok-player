@@ -98,9 +98,18 @@ export function Settings({ data }: PanelProps) {
             </p>
           </div>
           <div>
+            <b>Linux 原生 · 无需 Docker</b>
+            <p>
+              准备 Node.js 24、FFmpeg 和用户级 systemd，按 README 开启用户驻留后，以普通用户运行
+              <code> bash deploy-native.sh</code>。更新用{' '}
+              <code>bash deploy-native.sh --update</code>。 数据保存在仓库的 <code>data/</code>
+              ，不会自动导入 Docker 卷。两种方式只选一种。
+            </p>
+          </div>
+          <div>
             <b>健康检查</b>
             <p>
-              容器和反向代理可检查 <code>/healthz</code>。公网部署必须启用 HTTPS，并设置
+              两种部署方式都可检查 <code>/healthz</code>。公网部署必须启用 HTTPS，并设置
               <code> PANEL_ORIGIN</code> 为实际外部地址。
             </p>
           </div>

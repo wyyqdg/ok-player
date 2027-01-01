@@ -1223,7 +1223,7 @@ test('单独选择第六个账号核验私人 FM，无需搭档、不签到也�
   const request = { mode: 'check', profile: 'solo', accountIds: ['account6'], pair: [] };
   const { accountsRevision } = (await app.request('/overview')).value;
   for (const invalid of [
-    { accountIds: ['account4', 'account5'] },
+    { accountIds: ['account4', 'account4'] },
     { pair: ['account4', 'account5'] },
     { replaceWorker: 'expired' },
     { mode: 'run', autoSwitch: true },
@@ -1278,6 +1278,7 @@ test('仅一起听只读模式核验两位搭档，不提交签到或启动进�
   const response = await app.request('/runs', 'POST', {
     mode: 'check',
     profile: 'together',
+    target: { artistId: 606 },
     accountIds: ['account4'],
     pair: ['account4', 'account1'],
   });
@@ -1334,6 +1335,7 @@ test('完整总控可交换搭档，单独一起听只需两人；计划引用�
   const { request, panel } = app;
   const full = {
     profile: 'full',
+    target: { artistId: 606 },
     mode: 'run',
     accountIds: ['account1'],
     pair: ['account4', 'account2'],
@@ -1354,6 +1356,7 @@ test('完整总控可交换搭档，单独一起听只需两人；计划引用�
   ]);
   const schedule = {
     profile: 'together',
+    target: { artistId: 606 },
     accountId: 'account2',
     pair: ['account2', 'account4'],
     time: '08:30',

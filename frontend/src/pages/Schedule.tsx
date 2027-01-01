@@ -19,7 +19,10 @@ import { PairPicker } from '../components/AccountPicker';
 import { Notice, StateTag } from '../components/Frame';
 import { fullTime, localTime } from '../display';
 
-type Draft = Pick<Schedule, 'time' | 'profile' | 'enabled' | 'revision' | 'pair' | 'autoSwitch'> & {
+type Draft = Pick<
+  Schedule,
+  'time' | 'profile' | 'enabled' | 'revision' | 'pair' | 'autoSwitch' | 'target'
+> & {
   accountsRevision: string;
 };
 export function ScheduleForm({ data, refresh }: PanelProps) {
@@ -60,7 +63,7 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
         </button>
       </section>
     );
-  const { time, profile, enabled, revision, pair, autoSwitch = false } = draft ?? schedule;
+  const { time, profile, enabled, revision, pair, autoSwitch = false, target } = draft ?? schedule;
   const accountsRevision = draft?.accountsRevision ?? data.accountsRevision;
   const conflict =
     !saving && (revision !== schedule.revision || accountsRevision !== data.accountsRevision);
@@ -69,13 +72,30 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
     autoSwitch !== Boolean(schedule.autoSwitch) ||
     profile !== schedule.profile ||
     time !== schedule.time ||
+    target?.artistId !== schedule.target?.artistId ||
     pair.join() !== schedule.pair.join();
+  const artistRequired = profile === 'full' || profile === 'together';
   const missing =
-    enabled || pair.includes('') ? requirements(data, profile, [accountId], pair) : '';
+    (enabled || pair.includes('') ? requirements(data, profile, [accountId], pair) : '') ||
+    (enabled &&
+    artistRequired &&
+    (!Number.isSafeInteger(target?.artistId) || (target?.artistId ?? 0) <= 0)
+      ? '请明确选择一起听的歌手 ID。'
+      : '');
   function update(partial: Partial<Draft>) {
     setError('');
     setNotice('');
-    setDraft({ time, profile, enabled, revision, pair, accountsRevision, autoSwitch, ...partial });
+    setDraft({
+      time,
+      profile,
+      enabled,
+      revision,
+      pair,
+      accountsRevision,
+      autoSwitch,
+      target,
+      ...partial,
+    });
   }
   function reset() {
     setDraft(null);
@@ -98,6 +118,7 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
         profile,
         revision,
         accountsRevision,
+        ...(artistRequired && target ? { target } : {}),
       });
       setNotice(
         saved.enabled
@@ -168,7 +189,12 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
           disabled={saving}
           onChange={(event) => {
             const next = event.target.value as Profile;
-            update({ profile: next, pair: defaultPair(data, next, accountId), autoSwitch: false });
+            update({
+              profile: next,
+              pair: defaultPair(data, next, accountId),
+              autoSwitch: false,
+              target: undefined,
+            });
           }}
         >
           {Object.entries(profiles)
@@ -181,6 +207,28 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
         </select>
       </label>
       <p className="hint">{profiles[profile].hint}</p>
+      {artistRequired && (
+        <label className="field">
+          一起听歌手 ID
+          <input
+            type="text"
+            aria-label="定时一起听歌手 ID"
+            inputMode="numeric"
+            value={target?.artistId || ''}
+            disabled={saving}
+            onChange={(event) =>
+              update({
+                target: {
+                  artistId: /^\d+$/.test(event.target.value) ? Number(event.target.value) : 0,
+                },
+              })
+            }
+          />
+          <span className="hint">
+            从播放管理查询歌手 ID。旧计划未指定歌手时不会自动使用原来写死的歌手，请重新确认保存。
+          </span>
+        </label>
+      )}
       {switchable(profile) && (
         <div className="stack">
           <label className="row">
@@ -194,11 +242,9 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
           </label>
           <p className="hint">
             {autoSwitch
-              ? '到点核验新账号后，将停止原来的' +
-                profiles[profile].label +
-                '并切换，包括手动启动的播放。'
-              : '已有其他账号在同一模式播放时，不会自动接替。'}
-            不会停止另一种模式。
+              ? '仅在同一账号发生同模式组合冲突时，核验后停止旧组合并切换。'
+              : '账号有重叠的组合不会自动接替，请先停止冲突进程。'}
+            空闲账号独立并行，不会停止其他账号或另一种模式。
           </p>
         </div>
       )}
@@ -260,7 +306,7 @@ export function SchedulePage(props: PanelProps) {
       <ScheduleForm {...props} />
       <div className="stack">
         <p className="hint">
-          每个账号可设置一份常规计划，选择签到、单类领奖或旧版后台播放。音乐人签到与奖励有独立计划，请前往
+          每个账号可设置一份常规计划，选择签到、单类领奖或后台播放。音乐人签到与奖励有独立计划，请前往
           <a href="#musicians">音乐人管理 → 音乐人列表</a>。
         </p>
         <section className="card pad stack">

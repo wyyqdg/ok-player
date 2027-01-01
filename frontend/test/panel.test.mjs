@@ -489,6 +489,7 @@ test('两个账号可以选择一起听，不出现第三个占位', async (cont
   await until(() => view.find('input[name="playback-profile"][value="together"]'));
   view.find('input[name="playback-profile"][value="together"]').click();
   await until(() => view.find('select[aria-label="一起听成员"]'));
+  view.input(view.find('[aria-label="一起听歌手 ID"]'), '901');
   assert.equal(view.find('select[aria-label="一起听成员"]').value, 'account1');
   assert.equal(view.find('select[aria-label="一起听成员"]').options.length, 1);
   assert.ok(!view.button('只读核验').disabled);
@@ -727,6 +728,31 @@ test('数据总览只读展示；定时任务轮询保留草稿并可启用', as
   await until(() => view.shown('自动运行已关闭'));
 });
 
+test('一起听定时必须明确指定歌手，保存目标且切换签到时不携带旧目标', async (context) => {
+  const data = snapshot();
+  data.accounts.forEach((entry) => {
+    entry.bound = true;
+  });
+  const view = mount(context, { data, hash: '#schedule' });
+  await until(() => view.button('保存计划'));
+  view.input(view.find('select:not([aria-label])'), 'full');
+  view.find('input[role="switch"]').click();
+  await until(() => view.find('[aria-label="定时一起听歌手 ID"]'));
+  assert.equal(view.button('保存计划').disabled, true);
+  view.input(view.find('[aria-label="定时一起听歌手 ID"]'), '901');
+  await until(() => !view.button('保存计划').disabled);
+  view.button('保存计划').click();
+  await until(() => view.shown('已保存，下次运行'));
+  assert.deepEqual(view.calls.filter((call) => call.method === 'PUT').at(-1).body.target, {
+    artistId: 901,
+  });
+  view.input(view.find('select:not([aria-label])'), 'basic');
+  await until(() => !view.button('保存计划').disabled);
+  view.button('保存计划').click();
+  await until(() => view.calls.filter((call) => call.method === 'PUT').length === 2);
+  assert.equal(view.calls.filter((call) => call.method === 'PUT').at(-1).body.target, undefined);
+});
+
 test('多窗口修改计划出现冲突，保留草稿直到手动采用最新配置', async (context) => {
   const data = snapshot();
   const view = mount(context, { data, hash: '#schedule' });
@@ -871,6 +897,8 @@ test('后台完整总控保留手动入口，角色互换需确认且不接替�
   await until(() => view.find('input[value="full"]'));
   view.find('input[value="full"]').click();
   await until(() => view.shown('主账号：A3 · 房主：A1 · 成员：A2'));
+  assert.ok(view.button('只读核验').disabled);
+  view.input(view.find('[aria-label="一起听歌手 ID"]'), '901');
   view.find('input[name="playback-account"][value="account1"]').click();
   await until(() => view.shown('主账号：A1 · 房主：A3 · 成员：A2'));
   view.button('只读核验').click();
@@ -901,8 +929,17 @@ test('后台完整总控保留手动入口，角色互换需确认且不接替�
     accountIds: ['account1'],
     pair: ['account3', 'account2'],
     accountsRevision: 'first',
+    target: { artistId: 901 },
   });
   data.workers = [{ kind: 'a3', running: true, instance: 'other', slots: ['account4'] }];
+  view.button('刷新状态').click();
+  await until(() => view.button('停止播放') && !view.button('运行完整总控').disabled);
+  data.workers.push({
+    kind: 'together',
+    running: true,
+    instance: 'conflict',
+    slots: ['account2', 'account4'],
+  });
   view.button('刷新状态').click();
   await until(() => view.shown('完整总控不能替换'));
   assert.ok(view.button('运行完整总控').disabled);
@@ -910,7 +947,7 @@ test('后台完整总控保留手动入口，角色互换需确认且不接替�
   assert.equal(runs().length, 2);
 });
 
-test('切换独立播放需确认，取消不操作，房主和成员可以互换', async (context) => {
+test('独立播放可批量选择不重叠账号，房主和成员互换才需确认', async (context) => {
   const data = snapshot();
   data.accounts = [3, 1, 2, 4, 5, 6].map((number) => ({ id: 'account' + number, bound: true }));
   data.workers = [
@@ -928,17 +965,12 @@ test('切换独立播放需确认，取消不操作，房主和成员可以互�
   await until(() => view.shown('独立播放：A3'));
   assert.equal(view.find('[aria-label="一起听成员"]'), null);
   choose(2);
-  await until(() => view.button('切换播放账号')?.disabled);
+  await until(() => view.button('启动独立播放')?.disabled);
+  choose(2);
   choose(6);
-  await until(() => view.shown('独立播放：A6'));
-  view.button('切换播放账号').click();
-  await until(() => view.shown('A3 → A6'));
-  view.button('取消').click();
-  await until(() => !view.button('确认切换'));
-  assert.equal(requests().length, 0);
-  view.button('切换播放账号').click();
-  await until(() => view.button('确认切换'));
-  view.button('确认切换').click();
+  await until(() => view.shown('独立播放：A3、A6'));
+  assert.ok(!view.button('切换播放账号'));
+  view.button('启动独立播放').click();
   await until(
     () =>
       requests().length === 1 &&
@@ -948,14 +980,19 @@ test('切换独立播放需确认，取消不操作，房主和成员可以互�
   assert.deepEqual(requests()[0].body, {
     profile: 'solo',
     mode: 'run',
-    accountIds: ['account6'],
+    accountIds: ['account3', 'account6'],
     pair: [],
     accountsRevision: 'first',
-    replaceWorker: 'solo-first',
   });
-  choose(3);
+  choose(6);
   await until(() => view.shown('独立播放：A3'));
+  view.find('input[value="full"]').click();
+  await until(() => view.find('[aria-label="一起听歌手 ID"]'));
+  view.input(view.find('[aria-label="一起听歌手 ID"]'), '901');
   view.find('input[value="together"]').click();
+  await until(() => view.find('input[name="playback-account"][value="account1"]'));
+  choose(1);
+  view.input(view.find('[aria-label="一起听成员"]'), 'account2');
   await until(() => view.shown('房主：A1 · 成员：A2'));
   view.button('交换房主与成员').click();
   await until(() => view.shown('房主：A2 · 成员：A1'));
@@ -970,7 +1007,125 @@ test('切换独立播放需确认，取消不操作，房主和成员可以互�
     pair: ['account2', 'account1'],
     accountsRevision: 'first',
     replaceWorker: 'pair-first',
+    target: { artistId: 901 },
   });
+});
+
+test('多个后台进程按唯一 ID 停止，取消不请求，旧进程仍兼容 kind', async (context) => {
+  const data = snapshot();
+  data.accounts = [1, 4, 6].map((number) => ({ id: 'account' + number, bound: true }));
+  data.workers = [
+    { id: 'solo-account1', kind: 'a3', running: true, instance: 'one', slots: ['account1'] },
+    { id: 'solo-account6', kind: 'a3', running: true, instance: 'six', slots: ['account6'] },
+    { kind: 'a3', running: true, instance: 'legacy', slots: ['account4'] },
+  ];
+  const view = mount(context, {
+    data,
+    hash: '#playback/background',
+    reply: () => Response.json({ ok: true }),
+  });
+  const buttons = () =>
+    [...view.window.document.querySelectorAll('button')].filter(
+      (element) => element.textContent === '停止播放',
+    );
+  await until(() => buttons().length === 3);
+  buttons()[1].click();
+  await until(() => view.button('确认停止'));
+  assert.ok(view.shown('停止后台播放？'));
+  view.button('取消').click();
+  await until(() => !view.find('dialog'));
+  assert.equal(view.calls.filter((call) => call.path.includes('/workers/')).length, 0);
+  buttons()[1].click();
+  await until(() => view.button('确认停止'));
+  view.button('确认停止').click();
+  await until(() => !view.find('dialog'));
+  buttons()[2].click();
+  await until(() => view.button('确认停止'));
+  view.button('确认停止').click();
+  await until(() => !view.find('dialog'));
+  assert.deepEqual(
+    view.calls
+      .filter((call) => call.path.includes('/workers/'))
+      .map((call) => [call.path, call.body]),
+    [
+      ['/control/workers/solo-account6/stop', { instance: 'six' }],
+      ['/control/workers/a3/stop', { instance: 'legacy' }],
+    ],
+  );
+});
+
+test('不重叠一起听组合可并行启动，歌手必填且不能把其他组合当成替换目标', async (context) => {
+  const data = snapshot();
+  data.accounts = [4, 5, 1, 2, 6].map((number) => ({ id: 'account' + number, bound: true }));
+  data.workers = [
+    {
+      id: 'together-account1-account2',
+      kind: 'together',
+      running: true,
+      instance: 'old-pair',
+      slots: ['account1', 'account2'],
+    },
+    { id: 'solo-account6', kind: 'a3', running: true, instance: 'other', slots: ['account6'] },
+  ];
+  const view = mount(context, {
+    data,
+    hash: '#playback/background',
+    reply: () => Response.json({ id: 1 }),
+  });
+  await until(() => view.find('input[value="together"]'));
+  view.find('input[value="together"]').click();
+  await until(() => view.shown('房主：A4 · 成员：A5'));
+  assert.ok(view.button('启动一起听').disabled);
+  for (const value of ['-1', '0', '1e3', '12.5', '9007199254740992']) {
+    view.input(view.find('[aria-label="一起听歌手 ID"]'), value);
+    await wait(5);
+    assert.ok(view.button('启动一起听').disabled);
+  }
+  view.input(view.find('[aria-label="一起听歌手 ID"]'), '905');
+  await until(() => !view.button('启动一起听').disabled);
+  assert.ok(!view.button('切换播放账号'));
+  view.button('启动一起听').click();
+  await until(() => view.calls.some((call) => call.path === '/control/runs'));
+  assert.deepEqual(view.calls.find((call) => call.path === '/control/runs').body, {
+    profile: 'together',
+    mode: 'run',
+    accountIds: ['account4'],
+    pair: ['account4', 'account5'],
+    accountsRevision: 'first',
+    target: { artistId: 905 },
+  });
+});
+
+test('多个相交后台任务禁止隐式替换，完全相同组合可复用', async (context) => {
+  const data = snapshot();
+  data.accounts = [1, 2, 4, 5].map((number) => ({ id: 'account' + number, bound: true }));
+  data.workers = [
+    {
+      id: 'together-account1-account4',
+      kind: 'together',
+      running: true,
+      instance: 'first',
+      slots: ['account1', 'account4'],
+    },
+    {
+      id: 'together-account2-account5',
+      kind: 'together',
+      running: true,
+      instance: 'second',
+      slots: ['account2', 'account5'],
+    },
+  ];
+  const view = mount(context, { data, hash: '#playback/background' });
+  await until(() => view.find('input[value="together"]'));
+  view.find('input[value="together"]').click();
+  await until(() => view.shown('房主：A1 · 成员：A4'));
+  view.input(view.find('[aria-label="一起听歌手 ID"]'), '901');
+  await until(() => !view.button('启动一起听').disabled);
+  view.input(view.find('[aria-label="一起听成员"]'), 'account2');
+  await until(() => view.shown('所选账号与正在运行的播放任务冲突'));
+  assert.ok(view.button('启动一起听').disabled);
+  assert.ok(!view.button('只读核验').disabled);
+  assert.ok(view.calls.every((call) => call.method === 'GET'));
 });
 
 test('定时独立播放需主动勾选换号；切换任务范围后取消原授权', async (context) => {

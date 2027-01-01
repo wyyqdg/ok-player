@@ -18,7 +18,11 @@ export function StopButton({
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const title = worker ? (worker === 'a3' ? '后台播放' : '一起听') : '总控 #' + runId;
+  const title = worker
+    ? worker === 'a3' || worker.startsWith('solo-')
+      ? '后台播放'
+      : '一起听'
+    : '总控 #' + runId;
   async function stop() {
     setBusy(true);
     setError('');
@@ -89,14 +93,18 @@ export function Workers({ data, refresh }: PanelProps) {
           : '关闭页面或关闭计划不会中断播放。'}
       </p>
       {active.map((worker) => (
-        <div className="row between" key={worker.instance ?? worker.kind}>
+        <div className="row between" key={worker.id ?? worker.instance ?? worker.kind}>
           <span className="row">
             <span className="signal-dot" />
             {worker.slots?.map(symbolFor).join(' / ')}{' '}
             {worker.kind === 'a3' ? '私人 FM / 随机播放' : '一起听'}
           </span>
           {data.latest?.status !== 'running' && (
-            <StopButton worker={worker.kind} instance={worker.instance} refresh={refresh} />
+            <StopButton
+              worker={worker.id ?? worker.kind}
+              instance={worker.instance}
+              refresh={refresh}
+            />
           )}
         </div>
       ))}

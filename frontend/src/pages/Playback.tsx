@@ -250,6 +250,8 @@ function BackgroundPlayback({ data, refresh }: PanelProps) {
   const initial = defaultAccount(data);
   const [profile, setProfile] = useState<Profile>('solo');
   const [accountId, setAccountId] = useState(initial);
+  const [soloIds, setSoloIds] = useState<string[]>(initial ? [initial] : []);
+  const [artistId, setArtistId] = useState('');
   const [pair, setPair] = useState<string[]>([]);
   const [revision, setRevision] = useState(data.accountsRevision);
   const [pending, setPending] = useState<'check' | 'run' | null>(null);
@@ -259,27 +261,38 @@ function BackgroundPlayback({ data, refresh }: PanelProps) {
   const [issue, setIssue] = useState('');
   const running = data.latest?.status === 'running';
   const stale = revision !== data.accountsRevision;
-  const ids = accountId ? [accountId] : [];
+  const ids = profile === 'solo' ? soloIds : accountId ? [accountId] : [];
   const target = profile === 'solo' ? ids : pair;
-  const missing = requirements(data, profile, ids, pair);
+  const numericArtist = /^[1-9]\d*$/.test(artistId.trim()) ? Number(artistId.trim()) : 0;
+  const validArtist = Number.isSafeInteger(numericArtist) && numericArtist > 0;
+  const needsArtist = profile === 'together' || profile === 'full';
+  const missing =
+    requirements(data, profile, ids, pair) ||
+    (needsArtist && !validArtist ? '请填写需要一起听的歌手 ID。' : '');
   const blocked = Boolean(pending || running || missing || stale);
   const kind = profile === 'solo' ? 'a3' : 'together';
-  const current =
-    profile === 'full'
-      ? undefined
-      : data.workers.find((worker) => worker.running && worker.kind === kind);
-  const replacement =
-    current?.slots && current.slots.join() !== target.join() ? current : undefined;
-  const conflict = data.workers.some((worker) => {
-    if (!worker.running) return false;
+  const requested = profile === 'full' ? [...ids, ...pair] : target;
+  const overlapping = data.workers.filter(
+    (worker) =>
+      worker.running &&
+      (!worker.slots?.length || worker.slots.some((id) => requested.includes(id))),
+  );
+  const mismatches = overlapping.filter((worker) => {
     if (profile === 'full')
       return worker.slots?.join() !== (worker.kind === 'a3' ? ids : pair).join();
-    return worker.kind !== kind && worker.slots?.some((id) => target.includes(id));
+    if (profile === 'solo')
+      return worker.kind !== 'a3' || worker.slots?.length !== 1 || !ids.includes(worker.slots[0]);
+    return worker.kind !== kind || worker.slots?.join() !== target.join();
   });
+  const replacement =
+    profile !== 'full' && ids.length === 1 && mismatches.length === 1 && mismatches[0].kind === kind
+      ? mismatches[0]
+      : undefined;
+  const conflict = mismatches.length > 0 && !replacement;
   const runIssue = conflict
     ? profile === 'full'
       ? '完整总控不能替换正在运行的其他组合，请先停止相关播放或选择原组合。'
-      : '所选账号正在另一种播放模式，请先停止对应任务或换一个账号。'
+      : '所选账号与正在运行的播放任务冲突，请先停止对应任务或换一个账号。'
     : replacement && !replacement.instance
       ? '旧版播放进程需先手动停止，再切换账号。'
       : '';
@@ -292,12 +305,17 @@ function BackgroundPlayback({ data, refresh }: PanelProps) {
       setProfile(next);
       return;
     }
+    if (next === 'solo') {
+      setPair([]);
+      setProfile(next);
+      return;
+    }
     const playing = data.workers.find(
-      (worker) => worker.running && worker.kind === (next === 'solo' ? 'a3' : 'together'),
+      (worker) => worker.running && worker.kind === 'together' && worker.slots?.includes(accountId),
     )?.slots;
     if (playing?.length) {
       setAccountId(playing[0]);
-      setPair(next === 'solo' ? [] : playing);
+      setPair(playing);
       setProfile(next);
       return;
     }
@@ -328,7 +346,15 @@ function BackgroundPlayback({ data, refresh }: PanelProps) {
     setIssue('');
     setPending(mode);
     try {
-      await api.run(profile, mode, ids, pair, data.accountsRevision, instance);
+      await api.run(
+        profile,
+        mode,
+        ids,
+        pair,
+        data.accountsRevision,
+        instance,
+        needsArtist ? { artistId: numericArtist } : undefined,
+      );
       await refresh();
     } catch (error) {
       setIssue(failure(error).message);
@@ -341,7 +367,7 @@ function BackgroundPlayback({ data, refresh }: PanelProps) {
   return (
     <section className="card pad stack">
       <div>
-        <span className="eyebrow">兼容旧播放引擎</span>
+        <span className="eyebrow">多账号后台播放</span>
         <h2 className="row">
           <Headphones size={20} />
           后台播放
@@ -349,6 +375,7 @@ function BackgroundPlayback({ data, refresh }: PanelProps) {
         <p className="muted">
           这里启动平台支持的私人 FM /
           随机播放或一起听。它与上方“选歌手作品”和听众清单是两件事；进程运行不代表平台已计入播放。
+          不重叠的账号和一起听组合可以并行运行，同一账号不能同时加入多个播放任务。
         </p>
       </div>
       <fieldset disabled={Boolean(pending || running)}>
@@ -369,17 +396,40 @@ function BackgroundPlayback({ data, refresh }: PanelProps) {
         </div>
       </fieldset>
       <p className="hint">{profiles[profile].hint}</p>
+      {needsArtist && (
+        <label className="field">
+          一起听歌手 ID
+          <input
+            aria-label="一起听歌手 ID"
+            inputMode="numeric"
+            value={artistId}
+            disabled={Boolean(pending || running)}
+            onChange={(event) => {
+              setArtistId(event.target.value);
+              setConfirm(null);
+              setIssue('');
+            }}
+          />
+          <span className="hint">
+            从网易云歌手主页链接的 id 参数填写，后台只选择该歌手的作品，不使用固定歌手。
+          </span>
+        </label>
+      )}
       <AccountPicker
         data={data}
         ids={ids}
         onChange={(value) => {
           setIssue('');
+          if (profile === 'solo') {
+            setSoloIds(value);
+            return;
+          }
           setAccountId(value[0]);
           if (profile === 'together') setPair([value[0], pair[1] === value[0] ? pair[0] : pair[1]]);
           if (profile === 'full') setPair(pair.map((id) => (id === value[0] ? accountId : id)));
         }}
         disabled={Boolean(pending || running)}
-        single
+        single={profile !== 'solo'}
         label={
           profile === 'together' ? '一起听房主' : profile === 'full' ? '总控主账号' : '播放账号'
         }
@@ -402,7 +452,9 @@ function BackgroundPlayback({ data, refresh }: PanelProps) {
         }
         disabled={Boolean(pending || running)}
       />
-      {profile === 'solo' && accountId && <p className="hint">独立播放：{symbolFor(accountId)}</p>}
+      {profile === 'solo' && ids.length > 0 && (
+        <p className="hint">独立播放：{ids.map(symbolFor).join('、')}</p>
+      )}
       {profile !== 'solo' && pair.every(Boolean) && (
         <p className="hint">
           {profile === 'full' && '主账号：' + symbolFor(accountId) + ' · '}
@@ -418,6 +470,7 @@ function BackgroundPlayback({ data, refresh }: PanelProps) {
               setRevision(data.accountsRevision);
               const next = defaultAccount(data);
               setAccountId(next);
+              setSoloIds(next ? [next] : []);
               setPair(defaultPair(data, profile, next));
             }}
           >

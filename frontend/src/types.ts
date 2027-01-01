@@ -38,6 +38,7 @@ export interface Schedule {
   revision: number;
   enabled: boolean;
   autoSwitch?: boolean;
+  target?: { artistId: number };
   time: string;
   profile: Profile;
   nextAt: string | null;
@@ -92,7 +93,7 @@ export interface Overview {
   accountsRevision: string;
   canImport: boolean;
   supportsPlayback: boolean;
-  workers: { kind: string; running: boolean; slots?: string[]; instance?: string }[];
+  workers: { id?: string; kind: string; running: boolean; slots?: string[]; instance?: string }[];
   latest: Run | null;
   executed: number | null;
   history: Omit<Run, 'stages'>[];
@@ -137,7 +138,7 @@ export const profiles: Record<Profile, { label: string; hint: string }> = {
   rewards: { label: '签到与领奖', hint: '在五项签到后，领取并核对音乐人和云贝奖励，不启动播放。' },
   solo: {
     label: '独立播放',
-    hint: '任选一个账号播放私人 FM，平台确认进度达标后转为随机播放。不签到、不领奖，也不需要一起听搭档。',
+    hint: '任选一个或多个账号分别播放私人 FM，平台确认各自进度达标后转为随机播放。不签到、不领奖，也不需要一起听搭档。',
   },
   full: {
     label: '完整总控',
@@ -204,7 +205,8 @@ export function requirements(data: Overview, profile: Profile, ids: string[], pa
     return '一起听需要两个不同账号，也可选择独立播放。';
   if (profile === 'full' && bound.length < 3)
     return '完整总控包含独立播放和一起听，需要三个不同账号。可单独选择签到或播放。';
-  if (profile === 'solo' && (ids.length !== 1 || pair.length)) return '独立播放只需选择一个账号。';
+  if (new Set(ids).size !== ids.length) return '请不要重复选择执行账号。';
+  if (profile === 'solo' && pair.length) return '独立播放不需要一起听搭档。';
   if (
     paired(profile) &&
     (ids.length !== 1 ||

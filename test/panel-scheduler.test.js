@@ -13,6 +13,86 @@ const { RateLimitError, StateError } = require('../lib/task-runtime');
 const daily = { enabled: true, time: '08:30', profile: 'signin' };
 const success = { status: 'completed', message: '执行结束' };
 
+test('独立播放批量启动任意多个所选账号，逐个记录且不省略后续账号', async (context) => {
+  const selected = [];
+  const ids = ['account6', 'account1', 'account4'];
+  const data = fixture(
+    context,
+    async (options) => {
+      selected.push(options.selected[0].slot);
+      return { status: 'pending', message: '后台已启动，非完成证明' };
+    },
+    ids,
+  );
+  data.controller.start({ profile: 'solo', mode: 'run', accountIds: ids, pair: [] });
+  await data.controller.wait();
+  assert.deepEqual(selected, ids);
+  assert.deepEqual(
+    data.store.recent().map((entry) => entry.accountId),
+    [...ids].reverse(),
+  );
+  assert.ok(data.store.recent().every((entry) => entry.status === 'pending'));
+  const count = data.store.recent().length;
+  assert.throws(
+    () =>
+      data.controller.start({ profile: 'solo', mode: 'run', accountIds: ['account6', 'account6'] }),
+    /不重复/,
+  );
+  assert.throws(
+    () =>
+      data.controller.start({
+        profile: 'solo',
+        mode: 'run',
+        accountIds: ['account6', 'account99'],
+      }),
+    /先绑定/,
+  );
+  assert.equal(data.store.recent().length, count);
+});
+
+test('旧播放计划缺歌手时不运行且不阻塞其他账号，新歌手配置经重启和记录保留', async (context) => {
+  const seen = [];
+  const data = fixture(
+    context,
+    async (options) => {
+      seen.push([options.selected.at(-1).slot, options.target]);
+      return success;
+    },
+    ['account1', 'account2', 'account4', 'account6'],
+  );
+  data.store.saveSchedule({
+    ...daily,
+    accountId: 'account4',
+    profile: 'full',
+    pair: ['account1', 'account2'],
+    startOn: '2026-12-06',
+    lastDay: '',
+  });
+  data.controller.configure({ ...daily, accountId: 'account6', profile: 'basic', time: '08:31' });
+  data.set('2026-12-06T00:32:00Z');
+  data.controller.tick();
+  await data.controller.wait();
+  assert.deepEqual(seen, [['account6', undefined]]);
+  assert.equal(data.controller.plan(data.now(), 'account4').nextAt, null);
+  assert.match(data.controller.plan(data.now(), 'account4').error, /歌手/);
+  data.controller.configure({
+    ...daily,
+    accountId: 'account4',
+    profile: 'full',
+    pair: ['account1', 'account2'],
+    target: { artistId: 606 },
+    time: '08:35',
+  });
+  data.restart();
+  assert.deepEqual(data.controller.plan(data.now(), 'account4').target, { artistId: 606 });
+  data.set('2026-12-06T00:35:00Z');
+  data.controller.tick();
+  await data.controller.wait();
+  assert.deepEqual(seen.at(-1), ['account4', { artistId: 606 }]);
+  assert.deepEqual(data.store.recent()[0].target, { artistId: 606 });
+  assert.deepEqual(data.store.detail(data.store.recent()[0].id).target, { artistId: 606 });
+});
+
 test('独立计划按 A4、A5、A6 分时播放，重启保留自动换号授权，默认不接替', async (context) => {
   const runs = [];
   const ids = ['account4', 'account5', 'account6'];
@@ -391,7 +471,10 @@ test('日期按东八区跨年，拒绝非法时间、类型及缺少的 A1/A2',
   for (const time of ['24:00', '00:60', '9:00', null])
     assert.throws(() => data.controller.configure({ ...daily, time }), /北京时间/);
   assert.throws(() => data.controller.configure({ ...daily, profile: ['full'] }), /北京时间/);
-  assert.throws(() => data.controller.configure({ ...daily, profile: 'full' }), /A1、A2/);
+  assert.throws(
+    () => data.controller.configure({ ...daily, profile: 'full', target: { artistId: 606 } }),
+    /A1、A2/,
+  );
   assert.throws(() => data.controller.start({ profile: 'signin', mode: 'other' }), /模式/);
   assert.throws(() => createStore(data.stateDir, data.now), /占用/);
 });

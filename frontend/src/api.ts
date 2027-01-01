@@ -65,7 +65,7 @@ export const api = {
   saveSchedule: (
     value: Pick<
       Schedule,
-      'accountId' | 'pair' | 'enabled' | 'time' | 'profile' | 'revision' | 'autoSwitch'
+      'accountId' | 'pair' | 'enabled' | 'time' | 'profile' | 'revision' | 'autoSwitch' | 'target'
     > & {
       accountsRevision: string;
     },
@@ -77,10 +77,11 @@ export const api = {
     pair: string[],
     accountsRevision: string,
     replaceWorker?: string,
+    target?: { artistId: number },
   ) =>
     call<{ id: number }>('/runs', {
       method: 'POST',
-      body: { profile, mode, accountIds, pair, accountsRevision, replaceWorker },
+      body: { profile, mode, accountIds, pair, accountsRevision, replaceWorker, target },
     }),
   history: (accountId: string, signal: AbortSignal) =>
     call<Overview['history']>('/runs?accountId=' + encodeURIComponent(accountId), { signal }),
@@ -155,6 +156,6 @@ export const api = {
   remove: (id: string, accountsRevision: string) =>
     call('/accounts/' + id, { method: 'DELETE', body: { accountsRevision } }),
   importLocal: () => call<{ imported: number }>('/accounts/import', { method: 'POST' }),
-  stopWorker: (kind: string, instance?: string) =>
-    call('/workers/' + kind + '/stop', { method: 'POST', body: { instance } }),
+  stopWorker: (id: string, instance?: string) =>
+    call('/workers/' + encodeURIComponent(id) + '/stop', { method: 'POST', body: { instance } }),
 };

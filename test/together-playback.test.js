@@ -94,6 +94,7 @@ function fixture(options = {}) {
     runTogether({
       api,
       accounts,
+      target: { artistId: 606 },
       playMedia,
       wait,
       log: (event) => logs.push(event),
@@ -194,8 +195,8 @@ test('all artist pages fetched and deduplicated before random selection', async 
       .filter((call) => call.endpoint === '/artist/songs')
       .map((call) => [call.id, call.limit, call.offset]),
     [
-      [98481840, 100, 0],
-      [98481840, 100, 100],
+      [606, 100, 0],
+      [606, 100, 100],
     ],
   );
 });

@@ -5,6 +5,7 @@ const path = require('node:path');
 const runtime = require('./lib/task-runtime');
 const { ledgerDirectory } = require('./lib/account-state');
 const { runSolo } = require('./lib/solo-playback');
+const leases = require('./lib/playback-lease');
 const { checkPlayback, verifyPlaybackAccounts } = require('./lib/playback-checks');
 
 function parseArgs(args) {
@@ -51,10 +52,21 @@ async function runSelected(selection, { signal, stateDir }) {
     )
       throw new runtime.TaskError('旧播放账本缺少可核对的账号归属，请先核对并迁移原账本');
   }
-  const options = { api, account, signal, stateDir: directory, log: console.log };
-  return selection.readOnly
-    ? checkPlayback(selection.mode, options)
-    : runSolo(selection.mode, options);
+  const options = {
+    api,
+    account,
+    signal,
+    stateDir: directory,
+    leaseDir: stateDir,
+    log: console.log,
+  };
+  if (selection.readOnly) return checkPlayback(selection.mode, options);
+  const release = leases.acquirePlayback(stateDir, [account]);
+  try {
+    return await runSolo(selection.mode, options);
+  } finally {
+    release();
+  }
 }
 
 if (require.main === module) {
@@ -68,7 +80,7 @@ if (require.main === module) {
   if (selection) {
     const stateDir = runtime.cliStateDir();
     runtime.runCli(({ signal }) => runSelected(selection, { signal, stateDir }), {
-      lockName: selection.readOnly ? undefined : 'solo-playback',
+      lockName: selection.readOnly ? undefined : 'solo-' + selection.accountId,
       stateDir,
     });
   }

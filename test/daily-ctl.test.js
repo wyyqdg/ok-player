@@ -704,8 +704,8 @@ require(${JSON.stringify(path.resolve(__dirname, '../lib/solo-playback'))}).runS
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
-    for (const kind of ['together', 'a3']) {
-      const record = runtime.readJson(path.join(dir, `${kind}-worker.json`));
+    for (const id of ['together-account1-account2', 'solo-account3']) {
+      const record = runtime.readJson(path.join(dir, `${id}-worker.json`));
       if (record?.pid) {
         try {
           process.kill(-record.pid, 'SIGTERM');
@@ -726,10 +726,18 @@ require(${JSON.stringify(path.resolve(__dirname, '../lib/solo-playback'))}).runS
 }
 
 function beginCli(t, fixture, args = []) {
-  const child = spawn(process.execPath, [path.resolve(__dirname, '../daily-ctl.js'), ...args], {
-    env: fixture.env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const selection = args.includes('--status')
+    ? ['--accounts=account3']
+    : ['--accounts=account3', '--profile=full', '--pair=account1,account2', '--artist=123'];
+  const flags = args.length ? args : ['--run'];
+  const child = spawn(
+    process.execPath,
+    [path.resolve(__dirname, '../daily-ctl.js'), ...selection, ...flags],
+    {
+      env: fixture.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (chunk) => {
@@ -776,15 +784,15 @@ test('普通总控CLI启动独立播放进程并自然退出', async (t) => {
   const finished = await beginCli(t, fixture).done;
   assert.equal(finished.code, 2, finished.stderr);
   assert.match(finished.stdout, /独立后台播放已启动，不随签到总控退出/);
-  for (const kind of ['together', 'a3']) {
-    const record = runtime.readJson(path.join(fixture.dir, `${kind}-worker.json`));
+  for (const id of ['together-account1-account2', 'solo-account3']) {
+    const record = runtime.readJson(path.join(fixture.dir, `${id}-worker.json`));
     assert.ok(record.pid > 0);
     assert.doesNotThrow(() => process.kill(record.pid, 0));
   }
   assert.equal(count(fixture.api, '/daily_signin'), 1);
 });
 
-test('总控退出后独立工作进程继续持有一起听锁', async (t) => {
+test('总控退出后独立工作进程继续持有账号播放锁', async (t) => {
   let release;
   let notify;
   const waiting = new Promise((resolve) => {
@@ -806,17 +814,27 @@ test('总控退出后独立工作进程继续持有一起听锁', async (t) => {
   await requested;
   const standalone = () =>
     new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [path.resolve(__dirname, '../listen-loop.js')], {
-        env: { ...fixture.env, HOLD_TOGETHER: '0' },
-        stdio: 'ignore',
-      });
+      const child = spawn(
+        process.execPath,
+        [
+          path.resolve(__dirname, '../listen-loop.js'),
+          '--host=account1',
+          '--member=account2',
+          '--artist=123',
+          '--run',
+        ],
+        {
+          env: { ...fixture.env, HOLD_TOGETHER: '0' },
+          stdio: 'ignore',
+        },
+      );
       child.once('error', reject);
       child.once('close', resolve);
     });
-  assert.equal(await standalone(), 75);
+  assert.equal(await standalone(), 1);
   release();
   assert.equal((await daily.done).code, 2);
-  assert.equal(await standalone(), 75);
+  assert.equal(await standalone(), 1);
 });
 
 test('一起听晚于A3跨日返回时终止总控且禁止完成快照', async () => {
@@ -988,7 +1006,7 @@ test('总控并发返回75，内部参数需要实际持锁，完成后释放锁
   const first = beginCli(t, fixture);
   await requested;
   assert.equal((await beginCli(t, fixture).done).code, 75);
-  assert.equal((await beginCli(t, fixture, ['--lock-held', '--help']).done).code, 1);
+  assert.equal((await beginCli(t, fixture, ['--lock-held', '--run']).done).code, 1);
   release();
   assert.equal((await first.done).code, 2);
   assert.equal((await beginCli(t, fixture, ['--status']).done).code, 2);

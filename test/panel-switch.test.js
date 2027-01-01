@@ -98,6 +98,7 @@ function scenario(context) {
       onProgress: () => {},
       workers,
       api,
+      ...(profile === 'together' ? { target: { artistId: 606 } } : {}),
       ...options,
     });
   };
@@ -115,7 +116,7 @@ test('手动切换独立播放先核验再退出，保留一起听且按真实�
   assert.equal(data.active[0].running, true);
 });
 
-test('房主与成员可反转，定时可从 A1/A2 换到 A4/A5，不影响独立播放', async (context) => {
+test('房主与成员可反转，空闲 A4/A5 计划并行且不影响已有播放', async (context) => {
   for (const [pair, options] of [
     [['account2', 'account1'], { replaceWorker: 'room' }],
     [['account4', 'account5'], { autoSwitch: true }],
@@ -123,8 +124,8 @@ test('房主与成员可反转，定时可从 A1/A2 换到 A4/A5，不影响独�
     const data = scenario(context);
     await data.run(pair, options);
     assert.deepEqual(data.actions.slice(2), [
-      ['stop', 'room'],
-      ['start', 'together', pair, ''],
+      ...(options.replaceWorker ? [['stop', 'room']] : []),
+      ['start', 'together', pair, path.join('rooms', pair.map((slot) => slot.slice(7)).join('-'))],
     ]);
     assert.equal(data.active[1].running, true);
   }
@@ -132,7 +133,7 @@ test('房主与成员可反转，定时可从 A1/A2 换到 A4/A5，不影响独�
 
 test('未经确认、核验失败、旧进程标识及跨模式占用均不能抢占播放', async (context) => {
   const data = scenario(context);
-  await assert.rejects(data.run(['account5']), /停止/);
+  await assert.rejects(data.run(['account2', 'account1']), /停止/);
   await assert.rejects(data.run(['account4'], { replaceWorker: 'stale' }), /变化/);
   await assert.rejects(
     data.run(['account4'], {
@@ -149,12 +150,14 @@ test('未经确认、核验失败、旧进程标识及跨模式占用均不能�
 test('换号期间停止任务或旧进程未退出，均不启动新进程', async (context) => {
   const data = scenario(context);
   data.workers.retireWorker = async () => {};
-  await assert.rejects(data.run(['account5'], { autoSwitch: true }), /停止/);
+  await assert.rejects(data.run(['account2', 'account1'], { autoSwitch: true }), /停止/);
   data.workers.retireWorker = async () => {
-    data.active[1].running = false;
+    data.active[0].running = false;
     data.abort.abort();
   };
-  await assert.rejects(data.run(['account5'], { autoSwitch: true }), { name: 'AbortError' });
+  await assert.rejects(data.run(['account2', 'account1'], { autoSwitch: true }), {
+    name: 'AbortError',
+  });
   assert.ok(data.actions.every(([action]) => action === 'verify'));
 });
 

@@ -13,7 +13,7 @@
 | `/runs`                     | POST，`profile`、`mode`（`run` / `check`）、`accountIds`、`pair`                            | 202 和 `id` 仅表示已启动，并非任务完成                                                       |
 | `/runs/:id`                 | GET                                                                                         | 运行详情、阶段状态、摘要、计数和时间                                                         |
 | `/runs/:id/stop`            | POST                                                                                        | 取消当前总控和同批排队位置，不撤销已发出的请求                                               |
-| `/workers/:kind/stop`       | POST，`kind` 为 `together` 或 `a3`                                                          | 总控空闲时停止已核对身份的独立播放进程                                                       |
+| `/workers/:id/stop`         | POST，`kind` 为 `together` 或 `a3`                                                          | 总控空闲时停止已核对身份的独立播放进程                                                       |
 | `/accounts/import`          | POST                                                                                        | 从固定服务器文件导入，核验通过后只补空位                                                     |
 | `/accounts/:id/qr`          | POST                                                                                        | 返回 `ticket`、`expires`（毫秒时间戳）、`ttlMs`（剩余毫秒）和二维码图片，不返回平台 Cookie   |
 | `/accounts/:id/sms`         | POST，`phone`、`countrycode`（区号默认字符串 86）                                           | 发送本人短信，返回 `ticket`、`ttlMs` 和 `resendMs`，时间单位毫秒                             |
@@ -27,10 +27,10 @@
 | `/accounts/:id`             | PUT，`remark`                                                                               | 更新本地备注，最多 32 个字符，空字符串清除                                                   |
 | `/runs?accountId=account4`  | GET                                                                                         | 按执行位置读取最近 60 条，省略时返回整体最近 60 条                                           |
 
-`accounts` 为旧客户端保留 A3、A1、A2 的位置元数据，并附已绑定扩展位置。账号数和展示列表只取 `bound: true`，不存在三账号门槛。添加时默认选择编号最小的空位，也可直接使用 `nextAccountId`（如 `account4`）新增；身份核验通过前不创建账号。`schedules` 列出各位置计划，`schedule` 为兼容旧客户端的 A3 计划。`queued` 只含当前手动批次尚未启动的账号位置，`historyAccountIds` 包括保留历史的已删除位置。历史按位置记录，重新绑定不会抹去过往记录。
+`accounts` 为旧客户端保留 A3、A1、A2 的位置元数据，并附已绑定扩展位置。账号数和展示列表只取 `bound: true`，不存在三账号门槛。添加时默认选择编号最小的空位，也可直接使用 `nextAccountId`（如 `account4`）新增；身份核验通过前不创建账号。`schedules` 列出各位置计划，`schedule` 为兼容旧客户端的 A3 计划。`queued` 只含当前手动批次尚未启动的账号位置，`historyAccountIds` 包括保留历史的已删除位置。历史按位置记录，重新绑定不会抹去过往记录。 多个活跃后台进程的 `workers[].id` 分别为 `solo-account6` 或 `together-account1-account4`；`kind` 仅为兼容协议。停止应同时传唯一 `id` 和 `instance`，旧 kind 存在多个实例时拒绝歧义。
 
-- 手动 `accountIds` 为非空、去重的位置数组，定时 `accountId` 为一个位置；兼容旧请求，省略时默认 A3。`signin`、`basic`、`musician`、`cloudbean`、`yunbei`、`growth` 和 `rewards` 支持批量，`pair` 为空数组。批次返回首个运行编号，后续账号各自创建记录，未启动的账号不记作已运行。
-- `full` 只选一个执行账号，另传 `pair` 为 [房主位置, 成员位置]，三人不得相同。旧完整请求不传搭档时默认 A1/A2。`together` 只启动一起听，执行账号同时是 `pair` 第一位，例如 `{"mode":"check","profile":"together","accountIds":["account4"],"pair":["account4","account1"]}`。
+- 手动 `accountIds` 为非空、去重的位置数组，定时 `accountId` 为一个位置；兼容旧请求，省略时默认 A3。`signin`、`basic`、`musician`、`cloudbean`、`yunbei`、`growth` 、`rewards` 和 `solo` 支持批量，`pair` 为空数组。批次返回首个运行编号，后续账号各自创建记录，未启动的账号不记作已运行。
+- `full` 只选一个执行账号，另传 `pair` 为 [房主位置, 成员位置]，三人不得相同。`full` 与 `together` 必须附 `target: {"artistId":123}`，目标歌手写入运行记录与计划，不接受未知字段或省略目标。旧完整请求不传搭档时默认 A1/A2。`together` 只启动一起听，执行账号同时是 `pair` 第一位，例如 `{"mode":"check","profile":"together","accountIds":["account4"],"pair":["account4","account1"],"target":{"artistId":123}}`。
 
 错误响应为 `{ "error": "…" }`。400 表示参数或格式不对，401 需重新登录，403 来源或请求格式不符，409 运行、二维码生成或身份冲突，422 账号或运行环境不满足要求，429 表示面板登录频率限制或上游明确限流。管理 API 和 HTML 禁止缓存；带哈希的构建资产可缓存。
 
@@ -108,9 +108,9 @@
 
 ## 命令行与服务
 
-- `node daily-ctl.js [--profile=signin|basic|musician|cloudbean|yunbei|growth|rewards|full] [--check | --status | --help]`：默认完整执行。`--status` 不访问平台，仅解释最近快照；`--check` 查询平台但不写业务状态。使用同一 Linux 文件锁，帮助和状态查询也可能创建锁文件。
+- `node daily-ctl.js --accounts=account6,account1 --profile=basic [--check|--run]`：批量处理明确选择的账号，默认只读；`--accounts=account6 --status` 仅读取对应身份的快照。`full` 必须是单一主账号，另传 `--pair=account4,account1 --artist=123`。所有账号先核验，通过后才逐个执行。
 - `node playback-ctl.js --account=account6 --mode=private-fm --check` 核验所选账号的私人 FM，`--mode=random` 核验该账号的历史和预算。账号与模式均必填；默认只读，`--check` 与 `--run` 互斥，只有 `--run` 才实际执行。独立入口不代替总控的依赖编排，单独随机模式不会补做 FM 前置步骤。
-- `node listen-loop.js --check` 仍核验固定 A1/A2 的一起听，省略 `--check` 将实际执行。旧总控也保留固定角色兼容；面板和新独立播放入口可选择其他已绑定位置。
+- `node listen-loop.js --host=account6 --member=account1 --artist=123 [--check|--run]`：显式选择房主、成员和目标歌手，默认只读，只有 `--run` 实际执行。根目录 `playback-leases/` 中的 UID 文件锁阻止不同入口同时占用一个身份，房间状态隔离在 `rooms/<房主UID>-<成员UID>/`。
 - `lib/solo-playback.js` 的 `runSolo(mode, { account, ...options })` 显式接收已核验账号。新独立播放 CLI 与面板共用按 UID 选择账本的规则：旧根快照的主账号 UID 一致时复用根账本，否则使用 `profiles/<uid>/`；存在归属不明的旧根播放账本时，随机 CLI 拒绝自动创建空账本。保留旧 `a3-*.json`、`a3-playback.lock` 和 worker `kind: a3` 以识别旧进程、预算及锁，这些兼容名称不限制所选账号。
 - `PROJECT_STATE_DIR` 指定状态目录，`PROJECT_ACCOUNTS_FILE` 指定 CLI 账号文件。`DAILY_SETTLE_ATTEMPTS` 与 `DAILY_SETTLE_INTERVAL_MS` 默认分别为 6 和 25000，范围分别为 0–30 和 0–300000；`DAILY_STOP_AFTER_MINUTES` 只用于旧完整总控 CLI，并非面板计划开关。
 - 业务 CLI 退出码：0 完成或跳过，2 待完成，1 失败，75 外层锁冲突，130 / 143 收到取消信号。服务监督脚本的锁冲突为 1。

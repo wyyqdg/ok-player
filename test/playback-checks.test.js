@@ -1100,7 +1100,10 @@ runtime.createApi = (options) => createApi({ ...options, baseUrl: 'https://offli
 } });
 `;
   fs.writeFileSync(preload, source, { mode: 0o600 });
-  const args = entry === 'playback-ctl.js' ? ['--account=account3', '--mode=' + mode] : [];
+  const args =
+    entry === 'playback-ctl.js'
+      ? ['--account=account3', '--mode=' + mode]
+      : ['--host=account1', '--member=account2', '--artist=123'];
   return execute(
     process.execPath,
     ['--require', preload, path.join(ROOT, entry), ...args, '--check'],
@@ -1141,15 +1144,15 @@ test('播放入口各模式离线退出2或1并自然清理，FM明确完成退�
   }
 });
 
-test('普通CLI分派执行器、隔离账号并设置脚本锁，未知参数提前失败', async (t) => {
-  for (const [entry, mode] of ENTRIES.filter(([, mode]) => mode === 'together')) {
-    for (const args of [[], ['--unknown'], ['--check', '--unknown'], ['--check', '--check']]) {
-      await t.test(`${entry} ${JSON.stringify(args)}`, () => {
-        const source = `${guardsSource()}
+test('一起听CLI显式选择角色、默认只读，只有--run分派执行器并设置房间锁', async (context) => {
+  const base = ['--host=account1', '--member=account2', '--artist=123'];
+  for (const args of [[...base, '--run'], base]) {
+    await context.test(JSON.stringify(args), () => {
+      const directory = temporaryState();
+      const source = `${guardsSource()}
 const runtime = require(${JSON.stringify(path.join(ROOT, 'lib/task-runtime.js'))});
-const mode = ${JSON.stringify(mode)};
 const args = ${JSON.stringify(args)};
-const expected = mode === 'together' ? ['account1', 'account2'] : ['account3'];
+const expected = ['account1', 'account2'];
 let dispatched = 0;
 runtime.loadAccounts = () => ${JSON.stringify(Object.values(ACCOUNTS))};
 runtime.createApi = () => async (endpoint, parameters) => {
@@ -1161,35 +1164,51 @@ runtime.createApi = () => async (endpoint, parameters) => {
 const run = async (options) => {
   dispatched++;
   assert.deepEqual(Object.keys(options.accounts), expected);
+  assert.deepEqual(options.accounts.account1.slot, 'account1');
+  assert.deepEqual(options.accounts.account2.slot, 'account2');
   assert.equal(options.log, console.log);
+  assert.deepEqual(options.target, { artistId: 123 });
   assert.ok(options.signal instanceof AbortSignal);
   return runtime.result('completed', 'injected-execution');
 };
 require(${JSON.stringify(path.join(ROOT, 'lib/together-playback.js'))}).runTogether = run;
+require(${JSON.stringify(path.join(ROOT, 'lib/playback-checks.js'))}).checkPlayback = (mode, options) => { assert.equal(mode, 'together'); return run(options); };
+require(${JSON.stringify(path.join(ROOT, 'lib/playback-lease.js'))}).acquirePlayback = () => () => {};
 runtime.runCli = async (callback, options) => {
-  assert.equal(options.lockName, args.includes('--check') ? undefined : ${JSON.stringify(path.basename(entry, '.js'))});
-  const operation = callback({ signal: new AbortController().signal });
-  if (args.length) {
-    await assert.rejects(operation, /参数格式错误/);
-    assert.equal(dispatched, 0);
-  } else {
-    assert.equal((await operation).message, 'injected-execution');
-    assert.equal(dispatched, 1);
-  }
+  assert.equal(options.lockName, args.includes('--run') ? 'listen-loop-account1-account2' : undefined);
+  assert.ok(options.stateDir.startsWith(${JSON.stringify(directory)}));
+  assert.equal((await callback({ signal: new AbortController().signal })).message, 'injected-execution');
+  assert.equal(dispatched, 1);
 };
-process.argv = [process.execPath, ${JSON.stringify(path.join(ROOT, entry))}, ...args];
-Module._load(${JSON.stringify(path.join(ROOT, entry))}, null, true);
+process.argv = [process.execPath, ${JSON.stringify(path.join(ROOT, 'listen-loop.js'))}, ...args];
+Module._load(${JSON.stringify(path.join(ROOT, 'listen-loop.js'))}, null, true);
 `;
-        const child = spawnSync(process.execPath, ['-e', source], {
-          encoding: 'utf8',
-          timeout: 4000,
-          env: { TZ: 'UTC' },
-        });
-        assert.equal(child.error, undefined);
-        assert.equal(child.status, 0, child.stderr);
-        assert.match(child.stderr, /OFFLINE_CLEAN_EXIT/);
+      const child = spawnSync(process.execPath, ['-e', source], {
+        encoding: 'utf8',
+        timeout: 4000,
+        env: { TZ: 'UTC', PROJECT_STATE_DIR: directory },
       });
-    }
+      assert.equal(child.error, undefined);
+      assert.equal(child.status, 0, child.stderr);
+      assert.match(child.stderr, /OFFLINE_CLEAN_EXIT/);
+    });
+  }
+  for (const args of [
+    [],
+    ['--unknown'],
+    [...base, '--check', '--unknown'],
+    [...base, '--check', '--check'],
+  ]) {
+    await context.test('reject ' + JSON.stringify(args), () => {
+      const child = spawnSync(process.execPath, [path.join(ROOT, 'listen-loop.js'), ...args], {
+        encoding: 'utf8',
+        timeout: 4000,
+        env: { TZ: 'UTC', PROJECT_STATE_DIR: temporaryState() },
+      });
+      assert.equal(child.error, undefined);
+      assert.equal(child.status, 1);
+      assert.match(child.stderr, /listen-loop|重复/);
+    });
   }
 });
 

@@ -322,7 +322,10 @@ test('只读核验不会写入回执；缺少其他账号时完整总控不触�
   assert.equal(result.status, 'pending');
   assert.deepEqual(calls, ['/user/account']);
   assert.deepEqual(fs.readdirSync(options.stateDir), []);
-  await assert.rejects(runDaily({ ...options, profile: 'full' }), /account1/);
+  await assert.rejects(
+    runDaily({ ...options, profile: 'full', target: { artistId: 606 } }),
+    /account1/,
+  );
   await assert.rejects(runDaily({ ...options, profile: 'other' }), /范围/);
   assert.deepEqual(calls, ['/user/account']);
 });

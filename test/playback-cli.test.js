@@ -10,6 +10,7 @@ const runtime = require('../lib/task-runtime');
 const { parseArgs, runSelected } = require('../playback-ctl');
 
 function fixture(context) {
+  context.mock.method(require('../lib/playback-lease'), 'acquirePlayback', () => () => {});
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'playback-cli-'));
   context.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
   const entries = [

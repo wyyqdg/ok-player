@@ -1,28 +1,26 @@
 'use strict';
 
 const runtime = require('./lib/task-runtime');
-const { runTogether } = require('./lib/together-playback');
-const { checkPlayback, verifyPlaybackAccounts } = require('./lib/playback-checks');
-
-module.exports = { checkPlayback };
+const { checkPlayback } = require('./lib/playback-checks');
+const { parseTogetherArgs, runTogetherSelected } = require('./lib/cli-selection');
 
 if (require.main === module) {
-  const stateDir = runtime.cliStateDir();
-  const args = process.argv.slice(2).filter((arg) => arg !== '--lock-held');
-  runtime.runCli(
-    async ({ signal }) => {
-      if (args.length > 1 || args.some((arg) => arg !== '--check'))
-        throw new runtime.TaskError('参数格式错误，请使用 node listen-loop.js [--check]');
-      const api = runtime.createApi({ signal, timeoutMs: 15000 });
-      const accounts = await verifyPlaybackAccounts({
-        accounts: runtime.loadAccounts(process.env.PROJECT_ACCOUNTS_FILE),
-        api,
-        accountIds: ['account1', 'account2'],
-        signal,
-      });
-      const options = { api, accounts, signal, stateDir, log: console.log };
-      return args.includes('--check') ? checkPlayback('together', options) : runTogether(options);
-    },
-    { lockName: args.includes('--check') ? undefined : 'listen-loop', stateDir },
-  );
+  let selection;
+  try {
+    selection = parseTogetherArgs(
+      process.argv.slice(2).filter((argument) => argument !== '--lock-held'),
+    );
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+  if (selection) {
+    const stateDir = runtime.cliStateDir();
+    runtime.runCli(({ signal }) => runTogetherSelected(selection, { signal, stateDir }), {
+      lockName: selection.readOnly ? undefined : 'listen-loop-' + selection.pair.join('-'),
+      stateDir,
+    });
+  }
 }
+
+module.exports = { checkPlayback, parseArgs: parseTogetherArgs, runSelected: runTogetherSelected };

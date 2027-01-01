@@ -770,6 +770,49 @@ test('多窗口修改计划出现冲突，保留草稿直到手动采用最新�
   assert.equal(view.calls.filter((call) => call.method === 'PUT').length, 1);
 });
 
+test('目标歌手在计划、后台播放和运行详情分别可见，旧记录无需补造目标', async (context) => {
+  const data = snapshot();
+  data.schedule = {
+    ...data.schedule,
+    enabled: true,
+    profile: 'full',
+    pair: ['account1', 'account2'],
+    target: { artistId: 901 },
+  };
+  data.workers = [
+    {
+      id: 'together-account1-account2',
+      kind: 'together',
+      running: true,
+      instance: 'artist-display',
+      slots: ['account1', 'account2'],
+      target: { artistId: 902 },
+    },
+  ];
+  data.latest = {
+    id: 92,
+    accountId: 'account3',
+    pair: ['account1', 'account2'],
+    target: { artistId: 903 },
+    day: data.day,
+    profile: 'full',
+    mode: 'run',
+    source: 'manual',
+    status: 'completed',
+    message: '完成',
+    startedAt: data.now,
+    endedAt: data.now,
+    stages: {},
+  };
+  const view = mount(context, { data, hash: '#schedule' });
+  await until(() => view.shown('目标歌手 ID：901'));
+  view.go('playback/background');
+  await until(() => view.shown('目标歌手 ID：902'));
+  view.go('runs/92');
+  await until(() => view.shown('目标歌手 ID：903'));
+  assert.equal(view.calls.filter((call) => call.method !== 'GET').length, 0);
+});
+
 test('运行明细单列 App 任务，复用项不显示旧返回码，余额未变不判断发放', async (context) => {
   const data = snapshot();
   data.latest = {

@@ -98,6 +98,7 @@ export function Workers({ data, refresh }: PanelProps) {
             <span className="signal-dot" />
             {worker.slots?.map(symbolFor).join(' / ')}{' '}
             {worker.kind === 'a3' ? '私人 FM / 随机播放' : '一起听'}
+            {worker.target && <small> · 目标歌手 ID：{worker.target.artistId}</small>}
           </span>
           {data.latest?.status !== 'running' && (
             <StopButton

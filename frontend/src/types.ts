@@ -68,6 +68,7 @@ export interface Stage {
 }
 export interface Run {
   id: number;
+  target?: { artistId: number };
   accountId: string;
   pair: string[];
   day: string;
@@ -93,7 +94,14 @@ export interface Overview {
   accountsRevision: string;
   canImport: boolean;
   supportsPlayback: boolean;
-  workers: { id?: string; kind: string; running: boolean; slots?: string[]; instance?: string }[];
+  workers: {
+    id?: string;
+    kind: string;
+    running: boolean;
+    slots?: string[];
+    instance?: string;
+    target?: { artistId: number };
+  }[];
   latest: Run | null;
   executed: number | null;
   history: Omit<Run, 'stages'>[];

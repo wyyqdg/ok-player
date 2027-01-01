@@ -323,6 +323,7 @@ export function SchedulePage(props: PanelProps) {
                   </b>
                   {plan.pair.length > 0 && <small> · {plan.pair.map(symbolFor).join(' → ')}</small>}
                   {plan.autoSwitch && <small> · 自动换号</small>}
+                  {plan.target && <small> · 目标歌手 ID：{plan.target.artistId}</small>}
                   <br />
                   <small className="muted">下次运行：{localTime(plan.nextAt)}</small>
                 </span>

@@ -136,7 +136,7 @@ const allowed = ['rev-parse', 'ls-files', 'ls-tree', 'status', 'merge-base', 'di
 if (!allowed.includes(command)) { console.error('OFFLINE_GIT_COMMAND_BLOCKED'); process.exit(91); }
 fs.appendFileSync(process.env.OFFLINE_GIT_LOG, JSON.stringify(argv) + '\n');
 if (command === 'fetch') {
-  const url = OFFICIAL;
+  const url = process.env.OFFLINE_OFFICIAL;
   if (argv.at(-2) !== url || argv.at(-1) !== '+refs/heads/main:refs/service-scripts/upstream-main' || !argv.includes('--no-write-fetch-head')) {
     console.error('OFFLINE_NETWORK_BLOCKED'); process.exit(92);
   }
@@ -235,6 +235,7 @@ async function fixture(t, options = {}) {
     ...gitEnv,
     PATH: `${path.join(directory, 'bin')}:${process.env.PATH}`,
     OFFLINE_UPSTREAM: upstream,
+    OFFLINE_OFFICIAL: OFFICIAL,
     OFFLINE_GIT_LOG: path.join(directory, 'git.log'),
     OFFLINE_SERVICE_PIDS: path.join(directory, 'services.jsonl'),
     OFFLINE_FETCH_PIDS: path.join(directory, 'fetch.jsonl'),
@@ -968,7 +969,8 @@ test('corrupt startup record is retained while all newly created instances are r
   const started = begin(f, 'start.sh', [], { OFFLINE_STALL: 'frontend' });
   await eventually(() => started.output().includes('READY_OWNED: backend'));
   const file = path.join(f.state, 'service-backend.json');
-  put(file, '{corrupt ownership record\n');
+  put(`${file}.corrupt`, '{corrupt ownership record\n');
+  fs.renameSync(`${file}.corrupt`, file);
   const result = await started.done;
   assert.equal(result.code, 1, result.output);
   await eventually(() => readLines(f.env.OFFLINE_SERVICE_PIDS).every((saved) => !samePID(saved)));

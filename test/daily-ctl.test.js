@@ -670,6 +670,9 @@ async function cliFixture(t, overrides = {}) {
     preload,
     `
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const directoryRead = fs.readdirSync;
+fs.readdirSync = (directory, ...args) => directory === '/proc' ? [] : directoryRead.call(fs, directory, ...args);
 const runtime = require(${JSON.stringify(path.resolve(__dirname, '../lib/task-runtime'))});
 globalThis.fetch = ((fetch) => (url, ...args) => {
   assert.equal(new URL(url).origin, new URL(process.env.PROJECT_API_URL).origin);
@@ -769,7 +772,7 @@ function beginCli(t, fixture, args = []) {
 test('真实CLI在离线替身上走完整总控，pending退出2且日志无凭据', async (t) => {
   const fixture = await cliFixture(t);
   const finished = await beginCli(t, fixture, ['--check']).done;
-  assert.equal(finished.code, 2, finished.stderr);
+  assert.equal(finished.code, 2, finished.stdout + finished.stderr);
   assert.ok(finished.stdout.includes('[advertisements]'));
   assert.ok(finished.stdout.includes('[together]'));
   assert.ok(finished.stdout.includes('[private-fm]'));

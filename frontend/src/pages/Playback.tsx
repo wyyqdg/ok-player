@@ -24,6 +24,7 @@ import {
   type PanelProps,
   type Profile,
   type Song,
+  type ListeningLists,
 } from '../types';
 
 const artistLink = (id: number) => 'https://music.163.com/#/artist?id=' + id;
@@ -145,7 +146,15 @@ function ArtistWorks({
   );
 }
 
-function ListeningList({ songs, update }: { songs: Song[]; update: (songs: Song[]) => void }) {
+function ListeningList({
+  songs,
+  update,
+  disabled,
+}: {
+  songs: Song[];
+  update: (songs: Song[]) => Promise<boolean>;
+  disabled: boolean;
+}) {
   const [urls, setUrls] = useState<Record<number, string>>({});
   const [playing, setPlaying] = useState<number | null>(null);
   const [issue, setIssue] = useState('');
@@ -167,13 +176,13 @@ function ListeningList({ songs, update }: { songs: Song[]; update: (songs: Song[
     setUrls(Object.fromEntries(objects.current));
     setIssue('');
   }
-  function remove(id: number) {
+  async function remove(id: number) {
+    if (!(await update(songs.filter((song) => song.id !== id)))) return;
     if (playing === id) setPlaying(null);
     const url = objects.current.get(id);
     if (url) URL.revokeObjectURL(url);
     objects.current.delete(id);
     setUrls(Object.fromEntries(objects.current));
-    update(songs.filter((song) => song.id !== id));
   }
   const current = songs.find((song) => song.id === playing);
   return (
@@ -229,7 +238,8 @@ function ListeningList({ songs, update }: { songs: Song[]; update: (songs: Song[
               )}
               <button
                 className="link-button"
-                onClick={() => remove(song.id)}
+                disabled={disabled}
+                onClick={() => void remove(song.id)}
                 aria-label={'移除 ' + song.name}
               >
                 移除
@@ -607,16 +617,62 @@ export function Playback({
   const [busy, setBusy] = useState(false);
   const [listenerIds, setListenerIds] = useState<string[]>([]);
   const [revision, setRevision] = useState(data.accountsRevision);
-  const [queues, setQueues] = useState<Record<string, Song[]>>({});
+  const [lists, setLists] = useState<ListeningLists | null>(null);
+  const [listsLoading, setListsLoading] = useState(true);
+  const [listsSaving, setListsSaving] = useState(false);
+  const [listsIssue, setListsIssue] = useState('');
+  const [listsConflict, setListsConflict] = useState(false);
+  const [listsVersion, setListsVersion] = useState(0);
+  const savingLists = useRef<AbortController | null>(null);
   const [queueId, setQueueId] = useState('');
   const [notice, setNotice] = useState('');
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => {
+    return () => savingLists.current?.abort();
+  }, [data.accountsRevision]);
+  useEffect(() => {
+    const request = new AbortController();
+    const timer = window.setTimeout(() => {
+      setListsLoading(true);
+      setListsIssue('');
+      api
+        .listeningLists(request.signal)
+        .then((result) => {
+          if (request.signal.aborted) return;
+          if (result.accountsRevision !== data.accountsRevision) {
+            setListsConflict(true);
+            setListsIssue('账号列表已变化，请刷新面板后重新读取清单。');
+            return;
+          }
+          setLists(result);
+          setListsConflict(false);
+        })
+        .catch((error) => {
+          if (!request.signal.aborted) {
+            setListsConflict(true);
+            setListsIssue(failure(error).message);
+          }
+        })
+        .finally(() => {
+          if (!request.signal.aborted) setListsLoading(false);
+        });
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      request.abort();
+    };
+  }, [data.accountsRevision, listsVersion]);
   const bound = data.accounts.filter((account) => account.bound);
   const stored = revision === data.accountsRevision;
+  const listsReady =
+    lists?.accountsRevision === data.accountsRevision && !listsLoading && !listsConflict;
+  const queues = Object.fromEntries(
+    (lists?.lists ?? []).map((list) => [list.accountId, list.songs]),
+  );
   const ids = stored ? listenerIds : [];
-  const list = stored ? (queues[queueId] ?? []) : [];
-  const validQueue = stored && bound.some((account) => account.id === queueId);
+  const list = listsReady ? (queues[queueId] ?? []) : [];
+  const validQueue = listsReady && bound.some((account) => account.id === queueId);
 
   function chooseArtist(item: Artist) {
     pending.current?.abort();
@@ -648,20 +704,51 @@ export function Playback({
   function selectListeners(value: string[]) {
     if (!stored) {
       setRevision(data.accountsRevision);
-      setQueues({});
       setQueueId('');
     }
     setNotice('');
     setListenerIds(value);
   }
-  function assign() {
-    if (!stored || !ids.length || !selected.length) return;
-    setQueues((previous) => ({
-      ...previous,
-      ...Object.fromEntries(ids.map((id) => [id, merge(previous[id] ?? [], selected)])),
-    }));
+  async function saveLists(operation: 'append' | 'replace', accountIds: string[], songs: Song[]) {
+    if (!listsReady || !lists || savingLists.current) return false;
+    const request = new AbortController();
+    savingLists.current = request;
+    setListsSaving(true);
+    setListsIssue('');
+    setNotice('');
+    try {
+      const saved = await api.saveListeningLists(
+        {
+          accountsRevision: data.accountsRevision,
+          accountIds,
+          operation,
+          songs,
+          revisions: Object.fromEntries(lists.lists.map((list) => [list.accountId, list.revision])),
+        },
+        request.signal,
+      );
+      if (request.signal.aborted) return false;
+      setLists(saved);
+      return true;
+    } catch (error) {
+      if (!request.signal.aborted) {
+        const issue = failure(error);
+        setListsIssue(issue.message);
+        if (issue.status === 409 || issue.status === 422) setListsConflict(true);
+      }
+      return false;
+    } finally {
+      if (savingLists.current === request) {
+        savingLists.current = null;
+        setListsSaving(false);
+      }
+    }
+  }
+  async function assign() {
+    if (!stored || !ids.length || !selected.length || !(await saveLists('append', ids, selected)))
+      return;
     setQueueId(ids[0]);
-    setNotice('已为 ' + ids.map(symbolFor).join('、') + ' 添加所选作品。');
+    setNotice('已为 ' + ids.map(symbolFor).join('、') + ' 添加所选作品，已保存到服务器。');
     setSelected([]);
   }
 
@@ -780,7 +867,7 @@ export function Playback({
             <ListMusic size={20} /> 分配听歌清单
           </h2>
           <p className="muted">
-            给一个或多个听众账号分配同一份清单。清单只保存在当前页面，不会登录这些账号或批量上报播放。
+            给一个或多个听众账号分配同一份清单。作品元数据保存在服务器，刷新或重启后可继续使用，不会登录这些账号或批量上报播放。
           </p>
           {!bound.length && (
             <Notice>
@@ -792,7 +879,7 @@ export function Playback({
             data={data}
             ids={ids}
             onChange={selectListeners}
-            disabled={false}
+            disabled={listsSaving}
             single={false}
             label="听众账号"
             name="listener-account"
@@ -806,8 +893,8 @@ export function Playback({
             )}
             <button
               className="button primary"
-              disabled={!selected.length || !ids.length}
-              onClick={assign}
+              disabled={!selected.length || !ids.length || !stored || !listsReady || listsSaving}
+              onClick={() => void assign()}
             >
               添加到听众清单
             </button>
@@ -834,6 +921,17 @@ export function Playback({
             </details>
           )}
           {stored && notice && <Notice kind="success">{notice}</Notice>}
+          {listsLoading && <p role="status">正在读取已保存清单…</p>}
+          {listsIssue && (
+            <Notice kind="error">{listsIssue} 未自动重试保存，当前所选作品仍保留。</Notice>
+          )}
+          <button
+            className="button small"
+            disabled={listsLoading || listsSaving}
+            onClick={() => setListsVersion((version) => version + 1)}
+          >
+            重新读取清单
+          </button>
           {bound.length > 0 && (
             <label className="field">
               查看听众清单
@@ -845,7 +943,7 @@ export function Playback({
                 <option value="">选择一个账号</option>
                 {bound.map((item) => (
                   <option value={item.id} key={item.id}>
-                    {accountLabel(item)} · {stored ? (queues[item.id]?.length ?? 0) : 0} 首
+                    {accountLabel(item)} · {listsReady ? (queues[item.id]?.length ?? 0) : 0} 首
                   </option>
                 ))}
               </select>
@@ -856,13 +954,15 @@ export function Playback({
               <ListeningList
                 key={queueId}
                 songs={list}
-                update={(songs) => setQueues((previous) => ({ ...previous, [queueId]: songs }))}
+                disabled={listsSaving}
+                update={(songs) => saveLists('replace', [queueId], songs)}
               />
             ) : (
               <p className="muted">这个账号的清单还没有作品。</p>
             ))}
           <p className="hint">
-            在线作品通过网易云官方页面播放；本机音频只在当前浏览器播放，文件不会上传。它们都不是多账号自动刷播放。
+            在线作品通过网易云官方页面播放；本机音频只在当前浏览器播放，文件和 blob
+            地址不会保存或上传。清单按真实账号隔离，每人最多 500 首；它们都不是多账号自动刷播放。
           </p>
         </section>
       )}

@@ -1,0 +1,64 @@
+name: Verify panel and deployment
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PROJECT_FFMPEG_PATH: /usr/bin/ffmpeg
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+      - name: Install Linux runtime tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg util-linux
+      - name: Install locked dependencies without lifecycle scripts
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm --prefix frontend ci --ignore-scripts --no-audit --no-fund
+          npm install --global --ignore-scripts pnpm@12.31.0
+          pnpm --dir backend-api install --prod --frozen-lockfile --ignore-scripts
+      - name: Frontend tests and production build
+        run: npm run check:web
+      - name: All backend tests, syntax, lint and formatting
+        run: npm run check
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    needs: linux-tests
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Build isolated image
+        run: docker build --tag ok-player:verify .
+      - name: Read-only container health, UI and authentication check
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PANEL_SECRET=$(openssl rand -hex 32)
+          trap 'docker rm -fv ok-player-verify >/dev/null 2>&1 || true' EXIT
+          docker run --detach --name ok-player-verify --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid,size=96m \
+            --env PANEL_SECRET --publish 127.0.0.1::8787 ok-player:verify
+          address=$(docker port ok-player-verify 8787/tcp)
+          export PANEL_VERIFY_BASE="http://$address"
+          node scripts/smoke-panel.cjs

@@ -1,6 +1,10 @@
 export type TaskGroup = 'musician' | 'vip' | 'yunbei' | 'editor';
 export type Artist = { id: number; name: string };
 export type Song = Artist & { artists: string[]; album: string };
+export type ListeningLists = {
+  accountsRevision: string;
+  lists: { accountId: string; revision: number; songs: Song[] }[];
+};
 export type TaskSection = {
   title: string;
   route?: string;

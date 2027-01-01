@@ -119,6 +119,40 @@ function mount(context, options = {}) {
       await options.beforeOverview?.();
       return Response.json({ ...data, schedules: data.accounts.map((entry) => planFor(entry.id)) });
     }
+    if (path === '/control/listening-lists') {
+      const override = await options.listsReply?.(init.method, body);
+      if (override) return override;
+      data.listeningLists ??= {};
+      const savedFor = (id) => data.listeningLists[id] ?? { revision: 0, songs: [] };
+      if (init.method === 'PUT') {
+        if (
+          body.accountsRevision !== data.accountsRevision ||
+          body.accountIds.some((id) => body.revisions[id] !== savedFor(id).revision)
+        )
+          return Response.json(
+            { error: '听众清单已在其他窗口更新，请重新读取后再修改' },
+            { status: 409 },
+          );
+        for (const id of body.accountIds) {
+          const previous = savedFor(id);
+          const songs =
+            body.operation === 'replace'
+              ? body.songs
+              : [
+                  ...new Map(
+                    [...previous.songs, ...body.songs].map((song) => [song.id, song]),
+                  ).values(),
+                ];
+          data.listeningLists[id] = { revision: previous.revision + 1, songs };
+        }
+      }
+      return Response.json({
+        accountsRevision: data.accountsRevision,
+        lists: data.accounts
+          .filter((account) => account.bound)
+          .map((account) => ({ accountId: account.id, ...savedFor(account.id) })),
+      });
+    }
     if (path === '/control/schedule' && body.profile === 'musician') {
       const index = data.musicianSchedules.findIndex((item) => item.accountId === body.accountId);
       const previous = data.musicianSchedules[index];
@@ -411,7 +445,64 @@ test('跨歌手选曲后把同一清单分配给六个听众，不提交播放�
   view.button('移除 第一首').click();
   await until(() => queue.selectedOptions[0].textContent.endsWith('1 首'));
   assert.equal(queue.options[1].textContent.endsWith('2 首'), true);
-  assert.ok(view.calls.every((call) => call.method === 'GET'));
+  assert.deepEqual(
+    view.calls.filter((call) => call.method !== 'GET').map((call) => [call.method, call.path]),
+    [
+      ['PUT', '/control/listening-lists'],
+      ['PUT', '/control/listening-lists'],
+    ],
+  );
+});
+
+test('听众清单刷新恢复，冲突不自动重试或覆盖，重新读取后才允许移除', async (context) => {
+  const data = snapshot();
+  const song = (id) => ({ id, name: '已存作品 ' + id, artists: ['演示歌手'], album: '演示' });
+  data.listeningLists = { account3: { revision: 2, songs: [song(901), song(902)] } };
+  let conflict = true;
+  const view = mount(context, {
+    data,
+    hash: '#playback',
+    listsReply(method) {
+      if (method === 'PUT' && conflict)
+        return Response.json(
+          { error: '听众清单已在其他窗口更新，请重新读取后再修改' },
+          { status: 409 },
+        );
+    },
+  });
+  await until(() => view.button('听众清单'));
+  view.button('听众清单').click();
+  await until(() =>
+    view.find('[aria-label="查看听众清单"] option[value="account3"]')?.textContent.endsWith('2 首'),
+  );
+  view.input(view.find('[aria-label="查看听众清单"]'), 'account3');
+  await until(() => view.button('移除 已存作品 901'));
+  view.button('移除 已存作品 901').click();
+  await until(() => view.shown('听众清单已在其他窗口更新'));
+  assert.equal(data.listeningLists.account3.songs.length, 2);
+  assert.equal(view.calls.filter((call) => call.method === 'PUT').length, 1);
+  conflict = false;
+  data.listeningLists.account3 = { revision: 3, songs: [song(901), song(902), song(903)] };
+  view.button('重新读取清单').click();
+  await until(() => view.button('移除 已存作品 903'));
+  view.button('移除 已存作品 901').click();
+  await until(() => !view.button('移除 已存作品 901'));
+  assert.equal(data.listeningLists.account3.revision, 4);
+  view.go('home');
+  await until(() => view.shown('已绑定账号'));
+  view.go('playback');
+  await until(() => view.button('听众清单'));
+  view.button('听众清单').click();
+  await until(() =>
+    view.find('[aria-label="查看听众清单"] option[value="account3"]')?.textContent.endsWith('2 首'),
+  );
+  view.input(view.find('[aria-label="查看听众清单"]'), 'account3');
+  await until(() => view.button('移除 已存作品 903'));
+  assert.equal(view.button('移除 已存作品 901'), undefined);
+  assert.equal(
+    view.calls.some((call) => call.path === '/control/runs' && call.method !== 'GET'),
+    false,
+  );
 });
 
 test('空面板没有三账号占位或数量分母，添加默认从 A1 开始，签到和定时均有入口', async (context) => {

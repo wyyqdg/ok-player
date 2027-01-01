@@ -192,6 +192,50 @@ async function bind(app, number, identity = number) {
   assert.equal(result.value.status, 'bound');
 }
 
+test('持久听众清单要求管理登录与正确来源，批量保存元数据不调用任何平台接口', async (context) => {
+  const app = await fixture(context);
+  assert.equal((await app.request('/listening-lists')).status, 401);
+  assert.equal((await app.request('/listening-lists', 'PUT', {})).status, 401);
+  await app.login();
+  await bind(app, 1);
+  await bind(app, 4, 4);
+  const snapshot = (await app.request('/listening-lists')).value;
+  app.calls.length = 0;
+  const input = {
+    accountsRevision: snapshot.accountsRevision,
+    operation: 'append',
+    accountIds: ['account1', 'account4'],
+    revisions: Object.fromEntries(snapshot.lists.map((list) => [list.accountId, list.revision])),
+    songs: Array.from({ length: 65 }, (_, index) => ({
+      id: index + 1,
+      name: '离线作品 ' + index,
+      artists: ['演示歌手'],
+      album: '本地元数据',
+    })),
+  };
+  assert.equal(
+    (await app.request('/listening-lists', 'PUT', input, { origin: 'https://example.invalid' }))
+      .status,
+    403,
+  );
+  const saved = await app.request('/listening-lists', 'PUT', input);
+  assert.equal(saved.status, 200);
+  assert.ok(saved.value.lists.every((list) => list.songs.length === 65 && list.revision === 1));
+  assert.equal((await app.request('/listening-lists', 'PUT', input)).status, 409);
+  assert.equal(
+    (await app.request('/listening-lists', 'PUT', { ...input, accountsRevision: 'stale' })).status,
+    409,
+  );
+  assert.deepEqual((await app.request('/listening-lists')).value, saved.value);
+  assert.deepEqual(app.calls, []);
+  assert.equal((await app.request('/runs')).value.length, 0);
+  assert.equal(
+    (await app.request('/listening-lists', 'PUT', { ...input, padding: 'x'.repeat(530000) }))
+      .status,
+    400,
+  );
+});
+
 const phoneInput = { countrycode: '1', phone: '2025550100' };
 const mockSession = {
   ownAccount: true,

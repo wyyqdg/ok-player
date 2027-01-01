@@ -2,6 +2,8 @@
 
 ## 管理面板 HTTP
 
+`GET /control/listening-lists` 返回当前已绑定账号的作品清单及清单版本、`accountsRevision`，不返回 UID 或登录信息。`PUT` 接收 `{accountsRevision, accountIds, revisions, operation, songs}`；`operation` 为 `append` 或 `replace`，`revisions` 为账号位置到各自清单版本的映射。每人最多 500 首，作品仅存 `{id,name,artists,album}`，额外字段丢弃；不接收音频文件。多账号分配在同一事务提交，任何版本冲突返回 409 且全批不写；未绑定账号或重复真实身份返回 422。所有请求需管理登录，写请求沿用同源和专用请求头保护；只为已授权会话放宽此路由的 JSON 上限至 512KB，其他路由仍为 4KB。清单按真实身份隔离，重新绑定其他身份不会读到前任清单，同身份换槽可恢复。移除账号不会销毁其历史清单，随私有数据目录备份及删除；清单本身不会启动播放、签到或调用上游。
+
 `GET /healthz` 返回 `{ "ok": true }`；首页和构建资源不含账号数据。其他请求走同源 `/control`。除登录外，管理请求都要携带有效的 HttpOnly 管理会话。非 GET/HEAD 请求需 `Content-Type: application/json`、`X-OK-Player: panel` 和合法来源，空操作也发送 `{}`。JSON 请求上限 4 KiB。不要把管理密钥或平台凭据放到 URL。
 
 | 路径（省略 `/control`）     | 请求                                                                                        | 结果                                                                                         |

@@ -7,6 +7,7 @@ import type {
   Route,
   Schedule,
   Song,
+  ListeningLists,
 } from './types';
 export class ApiError extends Error {
   status: number;
@@ -62,6 +63,17 @@ export const api = {
   login: (secret: string) => call<{ ok: boolean }>('/login', { method: 'POST', body: { secret } }),
   logout: () => call('/logout', { method: 'POST' }),
   overview: (signal?: AbortSignal) => call<Overview>('/overview', { signal }),
+  listeningLists: (signal?: AbortSignal) => call<ListeningLists>('/listening-lists', { signal }),
+  saveListeningLists: (
+    value: {
+      accountsRevision: string;
+      accountIds: string[];
+      revisions: Record<string, number>;
+      operation: 'append' | 'replace';
+      songs: Song[];
+    },
+    signal?: AbortSignal,
+  ) => call<ListeningLists>('/listening-lists', { method: 'PUT', body: value, signal }),
   saveSchedule: (
     value: Pick<
       Schedule,

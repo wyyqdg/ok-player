@@ -97,6 +97,7 @@ export function Home({ data }: PanelProps) {
   const enabledPlans = [
     ...data.schedules.filter((plan) => plan.enabled),
     ...(data.musicianSchedules ?? []).filter((plan) => plan.enabled),
+    ...(data.queueSchedules ?? []).filter((plan) => plan.enabled),
   ].sort((left, right) => left.time.localeCompare(right.time));
   const todayRuns = data.history.filter((run) => run.day === data.day);
   const latest = data.latest;

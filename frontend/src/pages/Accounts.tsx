@@ -172,7 +172,9 @@ export function Accounts(props: PanelProps) {
     .filter((worker) => worker.running)
     .flatMap((worker) => worker.slots ?? []);
   const disabled = Boolean(locked || busy);
-  const regularPlans = data.schedules.filter((plan) => plan.enabled);
+  const regularPlans = [...data.schedules, ...(data.queueSchedules ?? [])].filter(
+    (plan) => plan.enabled,
+  );
   const regularSlots = new Set(regularPlans.flatMap((plan) => [plan.accountId, ...plan.pair]));
   const musicianPlans = new Map(
     data.musicianSchedules?.filter((plan) => plan.enabled).map((plan) => [plan.accountId, plan]),
@@ -285,7 +287,8 @@ export function Accounts(props: PanelProps) {
         {matchingAccounts.map((entry) => {
           const slot = describe(entry);
           const unavailable = disabled || playing.includes(slot.id);
-          const plan = regularPlans.find((item) => item.accountId === slot.id);
+          const plans = regularPlans.filter((item) => item.accountId === slot.id);
+          const plan = plans[0];
           const musician = musicianPlans.get(slot.id);
           const regular = regularSlots.has(slot.id);
           const inUse = regular || Boolean(musician);
@@ -304,7 +307,12 @@ export function Accounts(props: PanelProps) {
               <div>
                 <h2>{slot.title}</h2>
                 <p className="hint">
-                  {plan && '每天 ' + plan.time + ' · ' + profiles[plan.profile].label}
+                  {plans.map((item) => (
+                    <span key={item.profile}>
+                      每天 {item.time} · {profiles[item.profile].label}
+                      <br />
+                    </span>
+                  ))}
                   {regular && !plan && '参与一起听定时计划'}
                   {regular && musician && <br />}
                   {musician && '每天 ' + musician.time + ' · 音乐人任务'}

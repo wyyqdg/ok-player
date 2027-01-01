@@ -34,15 +34,17 @@ export type Profile =
   | 'rewards'
   | 'full'
   | 'together'
-  | 'solo';
+  | 'solo'
+  | 'queue';
 export type RunSource = 'manual' | 'scheduled';
+export type PlaybackTarget = { artistId?: number; songIds?: number[] };
 export interface Schedule {
   accountId: string;
   pair: string[];
   revision: number;
   enabled: boolean;
   autoSwitch?: boolean;
-  target?: { artistId: number };
+  target?: PlaybackTarget;
   time: string;
   profile: Profile;
   nextAt: string | null;
@@ -72,7 +74,7 @@ export interface Stage {
 }
 export interface Run {
   id: number;
-  target?: { artistId: number };
+  target?: PlaybackTarget;
   accountId: string;
   pair: string[];
   day: string;
@@ -91,6 +93,7 @@ export interface Overview {
   schedule: Schedule;
   schedules: Schedule[];
   musicianSchedules?: Schedule[];
+  queueSchedules?: Schedule[];
   nextAccountId: string;
   queued: string[];
   historyAccountIds: string[];
@@ -104,7 +107,8 @@ export interface Overview {
     running: boolean;
     slots?: string[];
     instance?: string;
-    target?: { artistId: number };
+    target?: PlaybackTarget;
+    state?: { phase: string; message: string; updatedAt?: string };
   }[];
   latest: Run | null;
   executed: number | null;
@@ -152,6 +156,10 @@ export const profiles: Record<Profile, { label: string; hint: string }> = {
     label: '独立播放',
     hint: '任选一个或多个账号分别播放私人 FM，平台确认各自进度达标后转为随机播放。不签到、不领奖，也不需要一起听搭档。',
   },
+  queue: {
+    label: '听众清单播放',
+    hint: '按所选听众已保存的作品清单顺序处理一次，不循环、不自动重试；无权限或仅试听作品会停止。不签到、不领奖。',
+  },
   full: {
     label: '完整总控',
     hint: '主账号签到、领奖、核验广告进度并启动私人 FM 和随机播放；另选两个账号一起听。',
@@ -172,6 +180,7 @@ export const stageLabels: Record<string, string> = {
   together: '一起听',
   'private-fm': '私人 FM',
   random: '随机播放',
+  queue: '听众清单播放',
 };
 export const stateLabels: Record<State, string> = {
   completed: '已完成',
@@ -183,7 +192,8 @@ export const stateLabels: Record<State, string> = {
   skipped: '无需执行',
 };
 export const symbolFor = (id: string) => id.replace('account', 'A');
-export const switchable = (profile: Profile) => profile === 'solo' || profile === 'together';
+export const switchable = (profile: Profile) =>
+  profile === 'solo' || profile === 'together' || profile === 'queue';
 export const playback = (profile: Profile) => profile === 'full' || switchable(profile);
 export const paired = (profile: Profile) => profile === 'full' || profile === 'together';
 export function accountLabel(entry: Account) {

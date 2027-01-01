@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { catalog, handlerFor, invoke } = require('../lib/ncm/routes');
+const runtime = require('../lib/task-runtime');
 const musicianTasksNew = handlerFor('/musician/tasks/new');
 const musicianMissionVisitPage = handlerFor('/musician/mission/visit/page');
 const dislikeList = require('../backend-api/module/dislike_list');
@@ -362,6 +363,22 @@ test('VIP 两步签到首个子请求要求安全验证时不继续读取打卡�
     /安全验证/,
   );
   assert.equal(calls, 1);
+});
+
+test('内置 VIP 两步签到登录失效时停止后续子请求，不丢失会话失效分类', async () => {
+  const calls = [];
+  await assert.rejects(
+    invoke('/vip/sign', {}, async (uri) => {
+      calls.push(uri);
+      throw { status: 400, body: { code: 301, message: 'PRIVATE_RESPONSE' } };
+    }),
+    (error) => {
+      assert.ok(error instanceof runtime.SessionError);
+      assert.equal(error.message.includes('PRIVATE_RESPONSE'), false);
+      return true;
+    },
+  );
+  assert.equal(calls.length, 1);
 });
 
 test('上游复合模块的首个子请求触发限流后，不继续后面的请求', async () => {

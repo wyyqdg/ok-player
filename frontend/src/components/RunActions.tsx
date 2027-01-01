@@ -21,7 +21,9 @@ export function StopButton({
   const title = worker
     ? worker === 'a3' || worker.startsWith('solo-')
       ? '后台播放'
-      : '一起听'
+      : worker.startsWith('queue-')
+        ? '清单播放'
+        : '一起听'
     : '总控 #' + runId;
   async function stop() {
     setBusy(true);
@@ -79,7 +81,8 @@ export function StopButton({
 }
 export function Workers({ data, refresh }: PanelProps) {
   const active = data.workers.filter((worker) => worker.running);
-  if (!active.length) return null;
+  const stopped = data.workers.filter((worker) => !worker.running && worker.state).slice(0, 5);
+  if (!active.length && !stopped.length) return null;
   return (
     <section className="card pad stack">
       <h2 className="row">
@@ -94,11 +97,21 @@ export function Workers({ data, refresh }: PanelProps) {
       </p>
       {active.map((worker) => (
         <div className="row between" key={worker.id ?? worker.instance ?? worker.kind}>
-          <span className="row">
-            <span className="signal-dot" />
-            {worker.slots?.map(symbolFor).join(' / ')}{' '}
-            {worker.kind === 'a3' ? '私人 FM / 随机播放' : '一起听'}
-            {worker.target && <small> · 目标歌手 ID：{worker.target.artistId}</small>}
+          <span className="stack">
+            <span className="row">
+              <span className="signal-dot" />
+              {worker.slots?.map(symbolFor).join(' / ')}{' '}
+              {worker.kind === 'a3'
+                ? '私人 FM / 随机播放'
+                : worker.kind === 'queue'
+                  ? '清单播放'
+                  : '一起听'}
+              {worker.target?.artistId && <small> · 目标歌手 ID：{worker.target.artistId}</small>}
+              {worker.target?.songIds && (
+                <small> · 作品快照：{worker.target.songIds.length} 首</small>
+              )}
+            </span>
+            {worker.state && <small className="muted">{worker.state.message}</small>}
           </span>
           {data.latest?.status !== 'running' && (
             <StopButton
@@ -108,6 +121,14 @@ export function Workers({ data, refresh }: PanelProps) {
             />
           )}
         </div>
+      ))}
+      {stopped.map((worker) => (
+        <Notice
+          key={worker.id ?? worker.kind}
+          kind={worker.state?.phase === 'blocked' ? 'error' : undefined}
+        >
+          {worker.slots?.map(symbolFor).join(' / ')} · {worker.state?.message}
+        </Notice>
       ))}
     </section>
   );

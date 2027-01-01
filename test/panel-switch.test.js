@@ -61,7 +61,13 @@ function scenario(context) {
   const abort = new AbortController();
   const actions = [];
   const active = [
-    { kind: 'together', running: true, slots: ['account1', 'account2'], instance: 'room' },
+    {
+      kind: 'together',
+      running: true,
+      slots: ['account1', 'account2'],
+      instance: 'room',
+      target: { artistId: 606 },
+    },
     { kind: 'a3', running: true, slots: ['account3'], instance: 'music' },
   ];
   const workers = {
@@ -114,6 +120,25 @@ test('手动切换独立播放先核验再退出，保留一起听且按真实�
     ['start', 'private-fm', ['account6'], path.join('profiles', '6')],
   ]);
   assert.equal(data.active[0].running, true);
+});
+
+test('同一一起听组合换歌手必须确认，新计划可显式换目标且不误停其他账号', async (context) => {
+  const data = scenario(context);
+  await assert.rejects(
+    data.run(['account1', 'account2'], { target: { artistId: 707 } }),
+    /确认切换/,
+  );
+  assert.equal(
+    data.actions.some(([action]) => action === 'stop'),
+    false,
+  );
+  data.actions.length = 0;
+  await data.run(['account1', 'account2'], { target: { artistId: 707 }, replaceWorker: 'room' });
+  assert.deepEqual(
+    data.actions.map(([action]) => action),
+    ['verify', 'verify', 'stop', 'start'],
+  );
+  assert.equal(data.active[1].running, true);
 });
 
 test('房主与成员可反转，空闲 A4/A5 计划并行且不影响已有播放', async (context) => {

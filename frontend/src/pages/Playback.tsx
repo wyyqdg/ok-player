@@ -12,6 +12,7 @@ import { api, failure } from '../api';
 import { AccountPicker, PairPicker } from '../components/AccountPicker';
 import { Dialog, Notice } from '../components/Frame';
 import { Workers } from '../components/RunActions';
+import { QueueActions } from '../components/QueueActions';
 import { SectionTabs } from '../components/Tabs';
 import {
   accountLabel,
@@ -289,10 +290,17 @@ function BackgroundPlayback({ data, refresh }: PanelProps) {
   );
   const mismatches = overlapping.filter((worker) => {
     if (profile === 'full')
-      return worker.slots?.join() !== (worker.kind === 'a3' ? ids : pair).join();
+      return (
+        worker.slots?.join() !== (worker.kind === 'a3' ? ids : pair).join() ||
+        (worker.kind === 'together' && worker.target?.artistId !== numericArtist)
+      );
     if (profile === 'solo')
       return worker.kind !== 'a3' || worker.slots?.length !== 1 || !ids.includes(worker.slots[0]);
-    return worker.kind !== kind || worker.slots?.join() !== target.join();
+    return (
+      worker.kind !== kind ||
+      worker.slots?.join() !== target.join() ||
+      worker.target?.artistId !== numericArtist
+    );
   });
   const replacement =
     profile !== 'full' && ids.length === 1 && mismatches.length === 1 && mismatches[0].kind === kind
@@ -547,11 +555,12 @@ function BackgroundPlayback({ data, refresh }: PanelProps) {
         </Dialog>
       ) : (
         confirm && (
-          <Dialog title="确认切换播放账号？" close={() => setConfirm(null)}>
+          <Dialog title="确认切换播放任务？" close={() => setConfirm(null)}>
             <p>
               {profiles[profile].label}：{confirm.previous.map(symbolFor).join(' / ')} →{' '}
               {target.map(symbolFor).join(' / ')}
             </p>
+            {needsArtist && <p>新目标歌手 ID：{numericArtist}</p>}
             <p className="muted">
               先核验新账号，再停止原播放。新任务启动失败时不会自动恢复原任务，另一种播放模式和定时计划不变。
             </p>
@@ -867,7 +876,7 @@ export function Playback({
             <ListMusic size={20} /> 分配听歌清单
           </h2>
           <p className="muted">
-            给一个或多个听众账号分配同一份清单。作品元数据保存在服务器，刷新或重启后可继续使用，不会登录这些账号或批量上报播放。
+            给一个或多个听众账号分配同一份清单。保存本身不启动播放；可在下方单独核验、确认后台处理，也可保存独立的每日清单计划。
           </p>
           {!bound.length && (
             <Notice>
@@ -949,6 +958,13 @@ export function Playback({
               </select>
             </label>
           )}
+          <QueueActions
+            data={data}
+            refresh={refresh}
+            lists={lists}
+            ids={ids}
+            disabled={!listsReady || listsSaving || !stored}
+          />
           {validQueue &&
             (list.length ? (
               <ListeningList
@@ -962,7 +978,8 @@ export function Playback({
             ))}
           <p className="hint">
             在线作品通过网易云官方页面播放；本机音频只在当前浏览器播放，文件和 blob
-            地址不会保存或上传。清单按真实账号隔离，每人最多 500 首；它们都不是多账号自动刷播放。
+            地址不会保存或上传。清单按真实账号隔离，每人最多 500
+            首。后台按清单快照顺序处理一次，不循环刷量、不保证平台记账。
           </p>
         </section>
       )}

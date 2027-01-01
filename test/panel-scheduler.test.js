@@ -337,6 +337,23 @@ test('安全验证停止当前批次，不把后续账号标记为已执行或�
   assert.equal(data.controller.plan().error, '');
 });
 
+test('登录失效停止整批执行，后续账号不写入执行回执且不伪装成限流', async (context) => {
+  const { SessionError } = require('../lib/task-runtime');
+  const accountIds = ['account1', 'account4'];
+  const data = fixture(
+    context,
+    async () => {
+      throw new SessionError();
+    },
+    accountIds,
+  );
+  data.controller.start({ mode: 'run', profile: 'signin', accountIds });
+  await data.controller.wait();
+  assert.equal(data.store.recent().length, 1);
+  assert.match(data.store.recent()[0].message, /登录状态已失效.*未启动/);
+  assert.equal(data.controller.plan().error, '');
+});
+
 test('业务账本无法写入时停止整个批次，不向下一个账号继续提交', async (context) => {
   const accountIds = ['account4', 'account1'];
   const data = fixture(

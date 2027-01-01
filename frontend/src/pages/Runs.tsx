@@ -89,7 +89,8 @@ function Details({ data, refresh, runId }: PanelProps & { runId: number }) {
               {run.pair.length > 0 &&
                 ' · 一起听（房主 → 成员）：' + run.pair.map(symbolFor).join(' → ')}
             </p>
-            {run.target && <p>目标歌手 ID：{run.target.artistId}</p>}
+            {run.target?.artistId && <p>目标歌手 ID：{run.target.artistId}</p>}
+            {run.target?.songIds && <p>作品清单快照：{run.target.songIds.length} 首</p>}
             <p>{run.message}</p>
             {run.mode === 'check' && <Notice>本次仅核验，不发起签到、领奖或播放。</Notice>}
             {run.status === 'pending' && (

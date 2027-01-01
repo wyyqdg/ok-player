@@ -59,6 +59,7 @@ export function Notice({
   );
 }
 const counterLabels: Record<string, string> = {
+  songs: '清单作品',
   accounts: '已核验账号',
   balanceBefore: '起始余额',
   balanceAfter: '当前余额',

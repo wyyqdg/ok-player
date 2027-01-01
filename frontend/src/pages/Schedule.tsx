@@ -26,6 +26,7 @@ type Draft = Pick<
   accountsRevision: string;
 };
 export function ScheduleForm({ data, refresh }: PanelProps) {
+  const [queueMode, setQueueMode] = useState(false);
   const enabledIds = new Set(
     data.schedules.filter((plan) => plan.enabled).map((plan) => plan.accountId),
   );
@@ -38,7 +39,9 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const schedule = data.schedules.find((plan) => plan.accountId === accountId);
+  const schedule = (queueMode ? (data.queueSchedules ?? []) : data.schedules).find(
+    (plan) => plan.accountId === accountId,
+  );
   if (!accounts.length)
     return (
       <section className="card pad stack">
@@ -137,6 +140,21 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
   }
   return (
     <form className="card pad stack schedule" onSubmit={save}>
+      <label className="field">
+        计划类别
+        <select
+          aria-label="计划类别"
+          value={queueMode ? 'queue' : 'main'}
+          disabled={saving || changed || conflict}
+          onChange={(event) => {
+            reset();
+            setQueueMode(event.target.value === 'queue');
+          }}
+        >
+          <option value="main">常规签到或播放计划</option>
+          <option value="queue">独立听众清单计划</option>
+        </select>
+      </label>
       <div className="row between">
         <h2 className="row">
           <CalendarClock size={20} />
@@ -198,7 +216,9 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
           }}
         >
           {Object.entries(profiles)
-            .filter(([key]) => key !== 'musician')
+            .filter(([key]) =>
+              queueMode ? key === 'queue' : key !== 'musician' && key !== 'queue',
+            )
             .map(([key, item]) => (
               <option value={key} key={key}>
                 {item.label}
@@ -206,6 +226,11 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
             ))}
         </select>
       </label>
+      {profile === 'queue' && (
+        <Notice>
+          保存时捕获当前账号的听众清单快照，每天顺序处理一次后退出。修改听众清单不会悄悄改变已保存计划；需要使用新作品时，请关闭并重新启用保存计划。空清单不能启用，不自动代替签到。
+        </Notice>
+      )}
       <p className="hint">{profiles[profile].hint}</p>
       {artistRequired && (
         <label className="field">
@@ -298,7 +323,11 @@ export function ScheduleForm({ data, refresh }: PanelProps) {
 export function SchedulePage(props: PanelProps) {
   const { data } = props;
   const recent = data.history.filter((run) => run.source === 'scheduled').slice(0, 3);
-  const enabled = [...data.schedules, ...(data.musicianSchedules ?? [])]
+  const enabled = [
+    ...data.schedules,
+    ...(data.musicianSchedules ?? []),
+    ...(data.queueSchedules ?? []),
+  ]
     .filter((plan) => plan.enabled)
     .sort((left, right) => left.time.localeCompare(right.time));
   return (
@@ -306,7 +335,7 @@ export function SchedulePage(props: PanelProps) {
       <ScheduleForm {...props} />
       <div className="stack">
         <p className="hint">
-          每个账号可设置一份常规计划，选择签到、单类领奖或后台播放。音乐人签到与奖励有独立计划，请前往
+          每个账号可分别设置常规计划与听众清单计划，互不覆盖。音乐人签到与奖励也有独立计划，请前往
           <a href="#musicians">音乐人管理 → 音乐人列表</a>。
         </p>
         <section className="card pad stack">
@@ -315,7 +344,13 @@ export function SchedulePage(props: PanelProps) {
             enabled.map((plan) => (
               <div
                 className="record-line row between"
-                key={(plan.profile === 'musician' ? 'musician:' : 'regular:') + plan.accountId}
+                key={
+                  (plan.profile === 'musician'
+                    ? 'musician:'
+                    : plan.profile === 'queue'
+                      ? 'queue:'
+                      : 'regular:') + plan.accountId
+                }
               >
                 <span>
                   <b>
@@ -323,7 +358,10 @@ export function SchedulePage(props: PanelProps) {
                   </b>
                   {plan.pair.length > 0 && <small> · {plan.pair.map(symbolFor).join(' → ')}</small>}
                   {plan.autoSwitch && <small> · 自动换号</small>}
-                  {plan.target && <small> · 目标歌手 ID：{plan.target.artistId}</small>}
+                  {plan.target?.artistId && <small> · 目标歌手 ID：{plan.target.artistId}</small>}
+                  {plan.target?.songIds && (
+                    <small> · 清单快照：{plan.target.songIds.length} 首</small>
+                  )}
                   <br />
                   <small className="muted">下次运行：{localTime(plan.nextAt)}</small>
                 </span>
@@ -340,7 +378,7 @@ export function SchedulePage(props: PanelProps) {
             <div>
               <b>按北京时间，每天一次</b>
               <p>
-                每个账号的常规计划和音乐人计划分别调度。相同时间的任务依次运行，关闭网页不影响执行。
+                每个账号的常规、音乐人和清单计划分别调度。相同时间的任务依次启动，关闭网页不影响执行。
               </p>
             </div>
             <div>

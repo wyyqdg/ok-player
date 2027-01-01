@@ -36,6 +36,25 @@ function fixture(context) {
   return { calls, steps, options };
 }
 
+test('签到阶段登录失效立即中止，不继续领奖或写入当日签到成功标记', async (context) => {
+  const current = fixture(context);
+  const calls = [];
+  await assert.rejects(
+    runDaily({
+      ...current.options,
+      profile: 'rewards',
+      api: async (route) => {
+        calls.push(route);
+        if (route === '/user/account') return { code: 200, profile: { userId: 3 } };
+        return { code: 301 };
+      },
+    }),
+    runtime.SessionError,
+  );
+  assert.deepEqual(calls, ['/user/account', '/daily_signin']);
+  assert.equal(fs.existsSync(path.join(current.options.stateDir, 'last-signin-date')), false);
+});
+
 test('面板切换 A1、A4 时，上游模块按所选身份获取不同任务；只读不签到或领奖', async (context) => {
   const { execute } = require('../lib/panel/runner');
   const { resolveRoles } = require('../lib/panel/selection');

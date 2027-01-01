@@ -6,28 +6,28 @@
 
 `GET /healthz` 返回 `{ "ok": true }`；首页和构建资源不含账号数据。其他请求走同源 `/control`。除登录外，管理请求都要携带有效的 HttpOnly 管理会话。非 GET/HEAD 请求需 `Content-Type: application/json`、`X-OK-Player: panel` 和合法来源，空操作也发送 `{}`。JSON 请求上限 4 KiB。不要把管理密钥或平台凭据放到 URL。
 
-| 路径（省略 `/control`）     | 请求                                                                                        | 结果                                                                                         |
-| --------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `/login`、`/logout`         | POST，登录传 `secret`                                                                       | 设置或撤销管理会话，不操作平台账号                                                           |
-| `/overview`                 | GET                                                                                         | 服务器时间、北京时间日期、各账号计划、账号摘要、排队位置、最近 60 条运行、后台状态和接口版本 |
-| `/routes`                   | GET                                                                                         | 路径、模块名、说明和本地兼容标识，不转发业务请求                                             |
-| `/schedule`                 | PUT，`enabled` 布尔值、`time` 24 小时制 `HH:mm`、`profile`、`accountId`、`pair`、`revision` | 保存每日计划，返回版本和下次运行时间；关闭时 `nextAt` 为 null                                |
-| `/runs`                     | POST，`profile`、`mode`（`run` / `check`）、`accountIds`、`pair`                            | 202 和 `id` 仅表示已启动，并非任务完成                                                       |
-| `/runs/:id`                 | GET                                                                                         | 运行详情、阶段状态、摘要、计数和时间                                                         |
-| `/runs/:id/stop`            | POST                                                                                        | 取消当前总控和同批排队位置，不撤销已发出的请求                                               |
-| `/workers/:id/stop`         | POST，`kind` 为 `together` 或 `a3`                                                          | 总控空闲时停止已核对身份的独立播放进程                                                       |
-| `/accounts/import`          | POST                                                                                        | 从固定服务器文件导入，核验通过后只补空位                                                     |
-| `/accounts/:id/qr`          | POST                                                                                        | 返回 `ticket`、`expires`（毫秒时间戳）、`ttlMs`（剩余毫秒）和二维码图片，不返回平台 Cookie   |
-| `/accounts/:id/sms`         | POST，`phone`、`countrycode`（区号默认字符串 86）                                           | 发送本人短信，返回 `ticket`、`ttlMs` 和 `resendMs`，时间单位毫秒                             |
-| `/accounts/:id/sms/confirm` | POST，原号码和区号、`ticket`、`captcha`（4–8 位数字字符串）                                 | 平台验证后再核对身份，仅成功返回 `status: bound`                                             |
-| `/accounts/:id/session`     | POST，`userId`、`cookie`、`ownAccount: true`                                                | 仅本人已授权登录信息，比对 UID 后绑定，不回传凭据                                            |
-| `/accounts/:id/poll`        | POST，`ticket`                                                                              | `waiting`、`scanned`、`bound` 或 `expired`                                                   |
-| `/accounts/:id/cancel`      | POST，`ticket`                                                                              | 仅撤销当前会话在该位置的二维码或短信票据                                                     |
-| `/accounts/:id/verify`      | POST，面板带 `accountsRevision`，可选 `artist`（歌手 ID 字符串或网易云歌手主页）            | 核验账号并更新关联，返回 `verified`、`artistStatus` 和可选的 `artistIssue`                   |
-| `/accounts/:id/tasks`       | GET，`group` 为 `musician`（默认）、`yunbei`、`vip` 或 `editor`                             | 本人绑定账号的只读任务清单，先核验身份，再串行查询该组固定接口                               |
-| `/accounts/:id`             | DELETE                                                                                      | 解除本地绑定，不注销平台账号                                                                 |
-| `/accounts/:id`             | PUT，`remark`                                                                               | 更新本地备注，最多 32 个字符，空字符串清除                                                   |
-| `/runs?accountId=account4`  | GET                                                                                         | 按执行位置读取最近 60 条，省略时返回整体最近 60 条                                           |
+| 路径（省略 `/control`）     | 请求                                                                                        | 结果                                                                                                                                   |
+| --------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `/login`、`/logout`         | POST，登录传 `secret`                                                                       | 设置或撤销管理会话，不操作平台账号                                                                                                     |
+| `/overview`                 | GET                                                                                         | 服务器时间、北京时间日期、各账号计划、账号摘要、排队位置、最近 60 条运行、后台状态和接口版本                                           |
+| `/routes`                   | GET                                                                                         | 路径、模块名、说明和本地兼容标识，不转发业务请求                                                                                       |
+| `/schedule`                 | PUT，`enabled` 布尔值、`time` 24 小时制 `HH:mm`、`profile`、`accountId`、`pair`、`revision` | 保存每日计划，返回版本和下次运行时间；关闭时 `nextAt` 为 null                                                                          |
+| `/runs`                     | POST，`profile`、`mode`（`run` / `check`）、`accountIds`、`pair`                            | 202 和 `id` 仅表示已启动，并非任务完成                                                                                                 |
+| `/runs/:id`                 | GET                                                                                         | 运行详情、阶段状态、摘要、计数和时间                                                                                                   |
+| `/runs/:id/stop`            | POST                                                                                        | 取消当前总控和同批排队位置，不撤销已发出的请求                                                                                         |
+| `/workers/:id/stop`         | POST，`id` 为明确进程 ID，附 `instance`                                                     | 总控空闲时停止已核对身份的独立播放进程；支持 `solo-account6`、`together-account1-account4`、`queue-account6`，不隐式停止同类型其他实例 |
+| `/accounts/import`          | POST                                                                                        | 从固定服务器文件导入，核验通过后只补空位                                                                                               |
+| `/accounts/:id/qr`          | POST                                                                                        | 返回 `ticket`、`expires`（毫秒时间戳）、`ttlMs`（剩余毫秒）和二维码图片，不返回平台 Cookie                                             |
+| `/accounts/:id/sms`         | POST，`phone`、`countrycode`（区号默认字符串 86）                                           | 发送本人短信，返回 `ticket`、`ttlMs` 和 `resendMs`，时间单位毫秒                                                                       |
+| `/accounts/:id/sms/confirm` | POST，原号码和区号、`ticket`、`captcha`（4–8 位数字字符串）                                 | 平台验证后再核对身份，仅成功返回 `status: bound`                                                                                       |
+| `/accounts/:id/session`     | POST，`userId`、`cookie`、`ownAccount: true`                                                | 仅本人已授权登录信息，比对 UID 后绑定，不回传凭据                                                                                      |
+| `/accounts/:id/poll`        | POST，`ticket`                                                                              | `waiting`、`scanned`、`bound` 或 `expired`                                                                                             |
+| `/accounts/:id/cancel`      | POST，`ticket`                                                                              | 仅撤销当前会话在该位置的二维码或短信票据                                                                                               |
+| `/accounts/:id/verify`      | POST，面板带 `accountsRevision`，可选 `artist`（歌手 ID 字符串或网易云歌手主页）            | 核验账号并更新关联，返回 `verified`、`artistStatus` 和可选的 `artistIssue`                                                             |
+| `/accounts/:id/tasks`       | GET，`group` 为 `musician`（默认）、`yunbei`、`vip` 或 `editor`                             | 本人绑定账号的只读任务清单，先核验身份，再串行查询该组固定接口                                                                         |
+| `/accounts/:id`             | DELETE                                                                                      | 解除本地绑定，不注销平台账号                                                                                                           |
+| `/accounts/:id`             | PUT，`remark`                                                                               | 更新本地备注，最多 32 个字符，空字符串清除                                                                                             |
+| `/runs?accountId=account4`  | GET                                                                                         | 按执行位置读取最近 60 条，省略时返回整体最近 60 条                                                                                     |
 
 `accounts` 为旧客户端保留 A3、A1、A2 的位置元数据，并附已绑定扩展位置。账号数和展示列表只取 `bound: true`，不存在三账号门槛。添加时默认选择编号最小的空位，也可直接使用 `nextAccountId`（如 `account4`）新增；身份核验通过前不创建账号。`schedules` 列出各位置计划，`schedule` 为兼容旧客户端的 A3 计划。`queued` 只含当前手动批次尚未启动的账号位置，`historyAccountIds` 包括保留历史的已删除位置。历史按位置记录，重新绑定不会抹去过往记录。 多个活跃后台进程的 `workers[].id` 分别为 `solo-account6` 或 `together-account1-account4`；`kind` 仅为兼容协议。停止应同时传唯一 `id` 和 `instance`，旧 kind 存在多个实例时拒绝歧义。
 
@@ -50,7 +50,15 @@
 - `GET /control/artists/:id/songs?offset=0`：每页最多 30 首署名包含目标歌手的歌曲，返回名称、编号、歌手和专辑文字、下一页偏移。只调用 `/artist/songs`。两个接口都要求登录面板，但不使用绑定账号的凭据或调用播放接口。
 - `overview.musicianSchedules` 为绑定账号的独立音乐人计划，`schedules` 仍为常规计划。保存时使用原 `PUT /control/schedule`，`profile: 'musician'` 选择音乐人计划；其他范围保存到常规计划。手动 `basic` 和 `musician` 都支持账号批次，`pair` 为空。
 
-### 播放换号
+### 听众清单执行与独立计划
+
+- 手动 `POST /control/runs` 传 `profile: 'queue'`、`mode: 'check' | 'run'`、非空 `accountIds`、空 `pair`、当前 `accountsRevision` 和 `listRevisions: {account6: 2}`。不接受客户端 `target`；先核对全部所选账号的清单版本，再从私有存储捕获各自的歌曲 ID 快照。旧版本返回 409，空清单返回 422。
+- 只读模式仅核验账号和快照，不获取媒体、不上报、不启动 worker。执行模式启动独立 `queue-account6` worker；启动成功仍是待确认，不代表媒体完成。实例和 UID 租约阻止重叠播放。
+- `PUT /control/schedule` 的 `profile: 'queue'` 使用独立计划键；概览 `queueSchedules` 返回绑定账号的清单计划。启用时从当前清单捕获快照，独立保存，不覆盖常规签到或音乐人计划。后续修改清单不改变旧计划；要采用新作品，应关闭并重新启用保存。与另外两类分别每天只调度一次，服务重启不重放已启动计划。
+- worker 顺序处理清单一轮即退出，无循环和自动重试。不接受无权、下架、仅试听或畸形媒体。仅完整按实时速率处理后提交测得时长；必须收到 `/scrobble/v1` 明确的 PLV/PLD 成功标记，单独 `code: 200` 不算确认。完成不代表平台记账或奖励达标，不执行签到、领取或发布。
+- `workers[].state` 仅公开固定阶段、脱敏原因和更新时间，按 `instance` 隔离。需平台验证、失效登录、限流、账号不符或状态保存失败时停止；部分阶段不再继续试其他接口。完成和退出后的状态仍可查看，不返回原始错误、Cookie 或媒体地址。
+
+### 播放换号规则
 
 - `solo` 使用一个执行账号，不传搭档或传空数组。例如 `{"profile":"solo","mode":"check","accountIds":["account6"],"pair":[]}`。只读核验不会切换进程。
 - `solo` 和 `together` 手动执行时，替换同类播放需同时传最新 `accountsRevision` 和 `replaceWorker`，后者取概览中原播放的 `workers[].instance`。原实例已变化时不停止新实例。停止接口也支持传 `instance` 指定要停止的实例。

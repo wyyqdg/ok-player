@@ -192,6 +192,88 @@ async function bind(app, number, identity = number) {
   assert.equal(result.value.status, 'bound');
 }
 
+test('清单执行和计划要求账号版本，按已保存听众快照执行且与签到计划共存', async (context) => {
+  const seen = [];
+  const app = await fixture(context, undefined, {
+    supportsPlayback: true,
+    run: async ({ selected, target, mode, profile }) => {
+      seen.push({ slot: selected[0].slot, target, mode, profile });
+      return { status: 'completed', message: 'fixture' };
+    },
+  });
+  await app.login();
+  await bind(app, 1);
+  await bind(app, 4, 4);
+  const snapshot = (await app.request('/listening-lists')).value;
+  const revisions = Object.fromEntries(
+    snapshot.lists.map((list) => [list.accountId, list.revision]),
+  );
+  assert.equal(
+    (
+      await app.request('/listening-lists', 'PUT', {
+        accountsRevision: snapshot.accountsRevision,
+        operation: 'replace',
+        accountIds: ['account1', 'account4'],
+        revisions,
+        songs: [{ id: 901, name: '离线作品', artists: [], album: '' }],
+      })
+    ).status,
+    200,
+  );
+  const input = {
+    profile: 'queue',
+    mode: 'check',
+    accountIds: ['account1', 'account4'],
+    pair: [],
+    listRevisions: { account1: 1, account4: 1 },
+  };
+  assert.equal((await app.request('/runs', 'POST', input)).status, 409);
+  const valid = { ...input, accountsRevision: snapshot.accountsRevision };
+  assert.equal(
+    (await app.request('/runs', 'POST', { ...valid, listRevisions: { account1: 0, account4: 1 } }))
+      .status,
+    409,
+  );
+  assert.equal(
+    (await app.request('/runs', 'POST', { ...valid, target: { songIds: [999] } })).status,
+    400,
+  );
+  assert.equal((await app.request('/runs', 'POST', valid)).status, 202);
+  await app.panel.controller.wait();
+  assert.deepEqual(
+    seen.map((entry) => [entry.slot, entry.target.songIds]),
+    [
+      ['account1', [901]],
+      ['account4', [901]],
+    ],
+  );
+  const schedule = {
+    accountId: 'account4',
+    profile: 'queue',
+    pair: [],
+    enabled: true,
+    time: '10:00',
+    revision: 0,
+    accountsRevision: snapshot.accountsRevision,
+  };
+  assert.equal(
+    (await app.request('/schedule', 'PUT', { ...schedule, accountsRevision: undefined })).status,
+    409,
+  );
+  assert.equal((await app.request('/schedule', 'PUT', schedule)).status, 200);
+  assert.equal(
+    (await app.request('/schedule', 'PUT', { ...schedule, profile: 'basic', time: '09:00' }))
+      .status,
+    200,
+  );
+  const overview = (await app.request('/overview')).value;
+  assert.equal(overview.schedules.find((plan) => plan.accountId === 'account4').profile, 'basic');
+  assert.deepEqual(overview.queueSchedules.find((plan) => plan.accountId === 'account4').target, {
+    songIds: [901],
+  });
+  assert.equal((await app.request('/accounts/account4', 'DELETE')).status, 409);
+});
+
 test('持久听众清单要求管理登录与正确来源，批量保存元数据不调用任何平台接口', async (context) => {
   const app = await fixture(context);
   assert.equal((await app.request('/listening-lists')).status, 401);

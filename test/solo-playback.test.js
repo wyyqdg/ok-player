@@ -356,7 +356,7 @@ test('显式选择的账号独立执行，缺失或无效时不回退到旧账�
 });
 
 test('backend PLV or PLD failure with code 200 never commits ledgers', async (t) => {
-  for (const msg of ['PLV 上报失败 (rate=0)', 'PLV 成功但 PLD 失败']) {
+  for (const msg of ['PLV 上报失败 (rate=0)', 'PLV 成功但 PLD 失败', 'PLD error', undefined]) {
     const f = fixture(t, {
       respond: (endpoint) =>
         endpoint === '/scrobble/v1' ? { code: 200, msg, details: {} } : undefined,

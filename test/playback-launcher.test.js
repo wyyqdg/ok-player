@@ -8,6 +8,54 @@ const path = require('node:path');
 const childProcess = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const runtime = require('../lib/task-runtime');
+const { writeWorkerState } = require('../lib/playback-state');
+
+test('后台播放退出后仍显示本实例的脱敏停止原因，重新启动不沿用旧状态', async (context) => {
+  const current = fixture(context);
+  const record = current.install('a3', ['account6']);
+  writeWorkerState(current.stateDir, record.id, record.instance, {
+    phase: 'blocked',
+    reason: 'verification',
+  });
+  let status = current.launcher
+    .workerStatus(current.stateDir)
+    .find((entry) => entry.id === record.id);
+  assert.equal(status.running, true);
+  assert.match(status.state.message, /安全验证/);
+  current.proc.delete(record.pid);
+  status = current.launcher.workerStatus(current.stateDir).find((entry) => entry.id === record.id);
+  assert.equal(status.running, false);
+  assert.match(status.state.message, /安全验证/);
+  assert.equal(status.instance, undefined);
+  await current.launch('private-fm', ['account6']);
+  status = current.launcher.workerStatus(current.stateDir).find((entry) => entry.id === record.id);
+  assert.equal(status.running, true);
+  assert.equal(status.state.phase, 'starting');
+  assert.equal(status.state.message.includes('安全验证'), false);
+});
+
+test('清单进程有独立 ID、快照和实例，同账号不能同时被其他播放占用', async (context) => {
+  const current = fixture(context);
+  const result = await current.launch('queue', ['account6'], { songIds: [123, 456] });
+  assert.equal(result.details.id, 'queue-account6');
+  assert.deepEqual(JSON.parse(current.spawned[0].options.env.PROJECT_PLAYBACK_TARGET), {
+    songIds: [123, 456],
+  });
+  await assert.rejects(current.launch('private-fm', ['account6']), /其他播放任务/);
+  await current.launch('private-fm', ['account1']);
+  const status = current.launcher
+    .workerStatus(current.stateDir)
+    .find((entry) => entry.id === 'queue-account6');
+  assert.equal(status.kind, 'queue');
+  writeWorkerState(current.stateDir, status.id, status.instance, { phase: 'completed' });
+  const record = runtime.readJson(path.join(current.stateDir, status.id + '-worker.json'));
+  current.proc.delete(record.pid);
+  assert.equal(
+    current.launcher.workerStatus(current.stateDir).find((entry) => entry.id === status.id).state
+      .phase,
+    'completed',
+  );
+});
 
 function fixture(context) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-worker-'));

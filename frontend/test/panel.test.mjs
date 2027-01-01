@@ -41,6 +41,15 @@ function snapshot() {
     queued: [],
     otherPlans: {},
     workers: [],
+    queueSchedules: ['account3', 'account1', 'account2'].map((accountId) => ({
+      accountId,
+      pair: [],
+      enabled: false,
+      time: '08:30',
+      profile: 'queue',
+      revision: 0,
+      nextAt: null,
+    })),
     supportsPlayback: true,
     history: [],
     latest: null,
@@ -162,6 +171,20 @@ function mount(context, options = {}) {
       return Response.json(data.musicianSchedules[index]);
     }
     if (path === '/control/schedule') {
+      if (body.profile === 'queue') {
+        const index = data.queueSchedules.findIndex((plan) => plan.accountId === body.accountId);
+        const previous = data.queueSchedules[index];
+        if (body.revision !== previous.revision)
+          return Response.json({ error: '计划已更新' }, { status: 409 });
+        const saved = {
+          ...previous,
+          ...body,
+          revision: previous.revision + 1,
+          nextAt: body.enabled ? '2026-12-29T01:45:00Z' : null,
+        };
+        data.queueSchedules[index] = saved;
+        return Response.json(saved);
+      }
       if (body.revision !== planFor(body.accountId).revision)
         return Response.json({ error: '计划已更新' }, { status: 409 });
       const saved = {
@@ -284,6 +307,61 @@ test('音乐人任务可多选、默认先检查，计划不覆盖普通签到',
   assert.equal(data.schedule.enabled, false);
   view.go('schedule');
   await until(() => view.shown('已启用计划 · 1') && view.shown('09:15'));
+});
+
+test('听众清单先核验再二次确认执行，只发送账号和版本，不发送客户端曲目', async (context) => {
+  const data = snapshot();
+  data.listeningLists = {
+    account3: { revision: 2, songs: [{ id: 901, name: '离线作品', artists: [], album: '' }] },
+  };
+  const view = mount(context, { data, hash: '#playback' });
+  await until(() => view.button('听众清单'));
+  view.button('听众清单').click();
+  await until(() => view.find('input[name="listener-account"]'));
+  view.find('input[name="listener-account"]').click();
+  await until(() => view.button('核验清单') && !view.button('核验清单').disabled);
+  view.button('核验清单').click();
+  await until(() => view.calls.some((call) => call.path === '/control/runs'));
+  const checked = view.calls.find((call) => call.path === '/control/runs').body;
+  assert.deepEqual(JSON.parse(JSON.stringify(checked)), {
+    profile: 'queue',
+    mode: 'check',
+    accountIds: ['account3'],
+    pair: [],
+    accountsRevision: 'first',
+    listRevisions: { account3: 2 },
+  });
+  await until(() => !view.button('启动清单播放').disabled);
+  view.button('启动清单播放').click();
+  await until(() => view.button('取消'));
+  view.button('取消').click();
+  assert.equal(view.calls.filter((call) => call.path === '/control/runs').length, 1);
+  view.button('启动清单播放').click();
+  await until(() => view.button('确认清单播放'));
+  const button = view.button('确认清单播放');
+  button.click();
+  button.click();
+  await until(() => view.calls.filter((call) => call.path === '/control/runs').length === 2);
+  assert.equal(view.calls.filter((call) => call.path === '/control/runs').at(-1).body.mode, 'run');
+});
+
+test('清单计划与签到计划独立，切换类别不覆盖原计划', async (context) => {
+  const data = snapshot();
+  const view = mount(context, { data, hash: '#schedule' });
+  await until(() => view.find('[aria-label="计划类别"]'));
+  view.input(view.find('[aria-label="计划类别"]'), 'queue');
+  await until(() => view.shown('清单快照') || view.shown('捕获当前账号'));
+  const toggle = view.find('input[role="switch"]');
+  toggle.click();
+  await until(() => !view.button('保存计划').disabled);
+  view.button('保存计划').click();
+  await until(() => data.queueSchedules[0].enabled);
+  assert.equal(data.schedule.enabled, false);
+  assert.equal(data.schedule.profile, 'signin');
+  assert.equal(data.queueSchedules[0].profile, 'queue');
+  await until(() => !view.find('[aria-label="计划类别"]').disabled);
+  view.input(view.find('[aria-label="计划类别"]'), 'main');
+  await until(() => !view.find('input[role="switch"]').checked);
 });
 
 test('音乐人旧计划草稿和旧任务选择不能在其他窗口更新后提交', async (context) => {
@@ -1145,6 +1223,52 @@ test('独立播放可批量选择不重叠账号，房主和成员互换才需�
   });
 });
 
+test('同组合换歌手需明确确认，后台安全验证停止原因可见且不可误点停止', async (context) => {
+  const data = snapshot();
+  data.accounts = [1, 2, 6].map((number) => ({ id: 'account' + number, bound: true }));
+  data.workers = [
+    {
+      id: 'together-account1-account2',
+      kind: 'together',
+      slots: ['account1', 'account2'],
+      running: true,
+      instance: 'pair-current',
+      target: { artistId: 900 },
+    },
+    {
+      id: 'solo-account6',
+      kind: 'a3',
+      slots: ['account6'],
+      running: false,
+      state: { phase: 'blocked', message: '平台要求安全验证，请先在网易云音乐 App 中确认' },
+    },
+  ];
+  const view = mount(context, {
+    data,
+    hash: '#playback/background',
+    reply: () => Response.json({ id: 1 }),
+  });
+  await until(() => view.find('input[value="together"]'));
+  assert.ok(view.shown('平台要求安全验证'));
+  assert.equal(
+    [...view.window.document.querySelectorAll('button')].filter(
+      (button) => button.textContent.trim() === '停止播放',
+    ).length,
+    1,
+  );
+  view.find('input[value="together"]').click();
+  view.input(view.find('[aria-label="一起听歌手 ID"]'), '901');
+  await until(() => view.button('切换播放账号'));
+  view.button('切换播放账号').click();
+  await until(() => view.shown('新目标歌手 ID：901'));
+  assert.equal(view.calls.filter((call) => call.path === '/control/runs').length, 0);
+  view.button('确认切换').click();
+  await until(() => view.calls.some((call) => call.path === '/control/runs'));
+  const body = view.calls.find((call) => call.path === '/control/runs').body;
+  assert.equal(body.replaceWorker, 'pair-current');
+  assert.deepEqual(body.target, { artistId: 901 });
+});
+
 test('多个后台进程按唯一 ID 停止，取消不请求，旧进程仍兼容 kind', async (context) => {
   const data = snapshot();
   data.accounts = [1, 4, 6].map((number) => ({ id: 'account' + number, bound: true }));
@@ -1239,6 +1363,7 @@ test('多个相交后台任务禁止隐式替换，完全相同组合可复用',
       kind: 'together',
       running: true,
       instance: 'first',
+      target: { artistId: 901 },
       slots: ['account1', 'account4'],
     },
     {

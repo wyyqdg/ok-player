@@ -97,6 +97,16 @@ export const api = {
     }),
   history: (accountId: string, signal: AbortSignal) =>
     call<Overview['history']>('/runs?accountId=' + encodeURIComponent(accountId), { signal }),
+  runQueue: (
+    mode: 'run' | 'check',
+    accountIds: string[],
+    accountsRevision: string,
+    listRevisions: Record<string, number>,
+  ) =>
+    call<{ id: number }>('/runs', {
+      method: 'POST',
+      body: { profile: 'queue', mode, accountIds, pair: [], accountsRevision, listRevisions },
+    }),
   stop: (id: number) => call('/runs/' + id + '/stop', { method: 'POST' }),
   getRun: (id: number, signal?: AbortSignal) =>
     call<import('./types').Run>('/runs/' + id, { signal }),

@@ -583,6 +583,38 @@ test('听众清单刷新恢复，冲突不自动重试或覆盖，重新读取�
   );
 });
 
+test('首页区分清单播放，同账号三类计划刷新或停用后保持对应', async (context) => {
+  const data = snapshot();
+  data.schedule.enabled = true;
+  data.musicianSchedules = [{ ...data.schedule, profile: 'musician', time: '09:30' }];
+  data.queueSchedules = [{ ...data.schedule, profile: 'queue', time: '10:30' }];
+  data.workers = [{ id: 'queue-account3', kind: 'queue', running: true }];
+  const view = mount(context, { data });
+  await until(() => view.shown('已启用计划'));
+  const metric = () =>
+    [...view.window.document.querySelectorAll('.metric')].find((item) =>
+      item.textContent.includes('后台播放'),
+    );
+  const plans = () =>
+    [...view.window.document.querySelectorAll('.dashboard-grid section')].find((item) =>
+      item.querySelector('h2')?.textContent.includes('已启用计划'),
+    );
+  assert.match(metric().textContent, /清单播放/);
+  assert.doesNotMatch(metric().textContent, /一起听/);
+  assert.equal(plans().querySelectorAll('.record-line').length, 3);
+  data.schedule.enabled = false;
+  view.find('[aria-label="刷新状态"]').click();
+  await until(() => plans().querySelectorAll('.record-line').length === 2);
+  assert.match(plans().textContent, /09:30/);
+  assert.match(plans().textContent, /10:30/);
+  assert.doesNotMatch(plans().textContent, /08:30/);
+  data.musicianSchedules[0].enabled = false;
+  view.find('[aria-label="刷新状态"]').click();
+  await until(() => plans().querySelectorAll('.record-line').length === 1);
+  assert.match(plans().textContent, /10:30/);
+  assert.doesNotMatch(plans().textContent, /09:30/);
+});
+
 test('空面板没有三账号占位或数量分母，添加默认从 A1 开始，签到和定时均有入口', async (context) => {
   const data = snapshot();
   data.accounts.forEach((entry) => {

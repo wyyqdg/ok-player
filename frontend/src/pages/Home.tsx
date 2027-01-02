@@ -182,7 +182,13 @@ export function Home({ data }: PanelProps) {
           detail={
             activeWorkers.length
               ? activeWorkers
-                  .map((worker) => (worker.kind === 'a3' ? '独立播放' : '一起听'))
+                  .map((worker) =>
+                    worker.kind === 'a3'
+                      ? '独立播放'
+                      : worker.kind === 'queue'
+                        ? '清单播放'
+                        : '一起听',
+                  )
                   .join(' · ')
               : data.supportsPlayback
                 ? '当前没有播放进程'
@@ -283,7 +289,13 @@ export function Home({ data }: PanelProps) {
             <>
               {enabledPlans.slice(0, 4).map((plan) => (
                 <PlanLine
-                  key={(plan.profile === 'musician' ? 'm-' : 's-') + plan.accountId}
+                  key={
+                    (plan.profile === 'musician'
+                      ? 'musician:'
+                      : plan.profile === 'queue'
+                        ? 'queue:'
+                        : 'regular:') + plan.accountId
+                  }
                   plan={plan}
                 />
               ))}

@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { runSolo } = require('../lib/solo-playback');
+const runtime = require('../lib/task-runtime');
 
 const DATE = '2026-08-22';
 const instant = () => new Date('2026-08-22T04:00:00Z');
@@ -365,6 +366,25 @@ test('backend PLV or PLD failure with code 200 never commits ledgers', async (t)
     assert.deepEqual(fs.readdirSync(f.stateDir), []);
   }
 });
+
+for (const ledger of ['a3-daily-count.json', 'a3-played-songs.json']) {
+  test('状态写入失败原样传播且释放随机播放锁：' + ledger, async (context) => {
+    const current = fixture(context, { daily: { date: DATE, count: 199 } });
+    const failure = new runtime.StateError('fixture disk failure');
+    const write = runtime.writeJson;
+    context.mock.method(runtime, 'writeJson', (file, value) => {
+      if (file === path.join(current.stateDir, ledger)) throw failure;
+      return write(file, value);
+    });
+    await assert.rejects(current.run(), (error) => error === failure);
+    assert.equal(current.calls.filter((call) => call.endpoint === '/scrobble/v1').length, 1);
+    assert.equal(fs.existsSync(path.join(current.stateDir, 'a3-playback.lock')), false);
+    assert.equal(
+      current.read('a3-daily-count.json').count,
+      ledger === 'a3-daily-count.json' ? 199 : 200,
+    );
+  });
+}
 
 test('abort interrupts an injected API or retry wait that ignores signal', async (t) => {
   for (const stage of ['api', 'wait']) {

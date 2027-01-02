@@ -8,7 +8,7 @@ Linux 的 `flock` 和 `/proc` 用于 CLI、完整模式及开发服务监督器�
 
 ## 质量入口
 
-`.github/workflows/verify.yml` 在推送和 PR 时使用 Node 24、Linux 的 flock、/proc 和系统 FFmpeg 执行离线完整套件，再构建真实 Docker 镜像。容器以只读根文件系统和临时数据卷启动，`scripts/smoke-panel.cjs` 检查健康、生产资源、未登录拒绝、登录登出和空数据，不调用任何网易云账号接口。测试后移除容器和临时卷；这不等于生产部署或真实账号业务验证。Linux 进程级互斥另外由 `test/playback-linux.test.js` 验证不同身份并存、交叉身份拒绝、失败回滚和停止后释放。
+`.github/workflows/verify.yml` 在推送和 PR 时使用 Node 24、Linux 的 flock、/proc 和系统 FFmpeg 执行离线完整套件，再构建真实 Docker 镜像。Docker 冒烟使用正式 `docker-compose.yml`，只覆盖已构建镜像名，以随机项目名、回环随机端口和独立命名卷运行，保留只读根文件系统、能力限制、权限保护及临时目录配置。`scripts/smoke-panel.cjs` 检查健康、生产资源、未登录拒绝、登录登出和空数据；`test/fixtures/compose-persistence.cjs` 保存一项关闭的计划，强制重建容器后核验同一数据卷中的计划仍在、旧管理会话失效。退出时清理本次项目容器、网络、卷与私有临时文件，不调用网易云账号接口。这不等于生产部署或真实账号业务验证。Linux 进程级互斥另外由 `test/playback-linux.test.js` 验证不同身份并存、交叉身份拒绝、失败回滚和停止后释放。
 
 听众清单通过 `test/panel-lists.test.js`、HTTP 和前端交互测试覆盖重启恢复、同槽换身份、同身份换槽、批量原子写入、版本冲突、超限和损坏记录拒绝。元数据留在现有私有 SQLite，沿用数据目录备份，不额外保存 Cookie、音频文件或 blob 地址。
 

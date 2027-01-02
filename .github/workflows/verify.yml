@@ -50,15 +50,39 @@ jobs:
           persist-credentials: false
       - name: Build isolated image
         run: docker build --tag ok-player:verify .
-      - name: Read-only container health, UI and authentication check
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Production Compose health, authentication and persistent restart check
         shell: bash
         run: |
           set -euo pipefail
           export PANEL_SECRET=$(openssl rand -hex 32)
-          trap 'docker rm -fv ok-player-verify >/dev/null 2>&1 || true' EXIT
-          docker run --detach --name ok-player-verify --read-only \
-            --tmpfs /tmp:rw,noexec,nosuid,size=96m \
-            --env PANEL_SECRET --publish 127.0.0.1::8787 ok-player:verify
-          address=$(docker port ok-player-verify 8787/tcp)
+          echo "::add-mask::$PANEL_SECRET"
+          export PANEL_PORT=0 PANEL_ORIGIN=
+          compose_dir="$(mktemp -d "$RUNNER_TEMP/ok-player-compose.XXXXXXXX")"
+          project=ok-player-verify-$(openssl rand -hex 8)
+          printf 'services:\n  ok-player:\n    image: ok-player:verify\n' > "$compose_dir/image.yml"
+          touch "$compose_dir/compose.env"
+          compose=(docker compose --project-name "$project" --env-file "$compose_dir/compose.env" -f docker-compose.yml -f "$compose_dir/image.yml")
+          cleanup() {
+            status=$?
+            trap - EXIT
+            "${compose[@]}" down --volumes --remove-orphans --timeout 30 >/dev/null 2>&1 || status=1
+            rm -f -- "$compose_dir/image.yml" "$compose_dir/compose.env" "$compose_dir/state.json"
+            rmdir -- "$compose_dir" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          "${compose[@]}" config --quiet
+          "${compose[@]}" up --detach --no-build --wait --wait-timeout 90
+          address=$("${compose[@]}" port ok-player 8787)
           export PANEL_VERIFY_BASE="http://$address"
+          export PANEL_VERIFY_STATE="$compose_dir/state.json"
+          node scripts/smoke-panel.cjs
+          node test/fixtures/compose-persistence.cjs seed
+          "${compose[@]}" up --detach --no-build --force-recreate --wait --wait-timeout 90
+          address=$("${compose[@]}" port ok-player 8787)
+          export PANEL_VERIFY_BASE="http://$address"
+          node test/fixtures/compose-persistence.cjs verify
           node scripts/smoke-panel.cjs
